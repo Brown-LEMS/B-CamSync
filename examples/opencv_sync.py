@@ -117,6 +117,8 @@ class CameraStream:
 class Capture:
     """Application capture; only timing and frame-period controls enter this library."""
 
+    output_size = (1280, 200)
+
     def __init__(self, camera_ids, config, stack, *, verbose=False):
         import libcamera
         self.sdk = libcamera
@@ -142,7 +144,7 @@ class Capture:
             stack.callback(camera.release)
             configuration = camera.generate_configuration([libcamera.StreamRole.Viewfinder])
             stream = configuration.at(0)
-            stream.size = libcamera.Size(1280, 200)
+            stream.size = libcamera.Size(*self.output_size)
             stream.pixel_format = libcamera.PixelFormat("YUV420")
             stream.buffer_count = 8
             sensor = libcamera.SensorConfiguration()
@@ -221,6 +223,24 @@ class Capture:
         self.prepare(board)
         self.start_board(board)
 
+    @staticmethod
+    def copy_luma(np, stream, buffer):
+        """Copy visible Y pixels before libcamera reuses the request buffer."""
+        plane = buffer.planes[0]
+        offset = plane.offset % mmap.PAGESIZE
+        with mmap.mmap(plane.fd, offset + stream.stride * stream.size.height,
+                       flags=mmap.MAP_SHARED, prot=mmap.PROT_READ,
+                       offset=plane.offset - offset) as pixels:
+            image = np.ndarray((stream.size.height, stream.stride),
+                               dtype=np.uint8, buffer=pixels, offset=offset)
+            return image[:, :stream.size.width].copy()
+
+    def handle_frame(self, np, board, observation, buffer):
+        image = self.copy_luma(np, board.stream, buffer)
+        with self.lock:
+            self.images[board.timing.unit_id] = image
+            self.image_timing[board.timing.unit_id] = observation[:2]
+
     def run(self, np):
         try:
             with selectors.DefaultSelector() as selector:
@@ -252,17 +272,7 @@ class Capture:
                                 else:
                                     timing.observe(*observation)
                                 if np is not None and (not starting or board.qualified is not None):
-                                    plane = buffer.planes[0]
-                                    offset = plane.offset % mmap.PAGESIZE
-                                    with mmap.mmap(plane.fd, offset + stream.stride * stream.size.height,
-                                                   flags=mmap.MAP_SHARED, prot=mmap.PROT_READ,
-                                                   offset=plane.offset - offset) as pixels:
-                                        image = np.ndarray((stream.size.height, stream.stride),
-                                                           dtype=np.uint8, buffer=pixels, offset=offset)
-                                        image = image[:, :stream.size.width].copy()
-                                    with self.lock:
-                                        self.images[timing.unit_id] = image
-                                        self.image_timing[timing.unit_id] = observation[:2]
+                                    self.handle_frame(np, board, observation, buffer)
                             elif starting:
                                 board.break_streak()
                             request.reuse()
