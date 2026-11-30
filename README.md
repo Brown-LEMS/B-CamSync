@@ -8,7 +8,7 @@ B-CamSync is a camera synchronization library with a Rust core and interfaces fo
 
 New to Raspberry Pi? Follow [From a blank Raspberry Pi to a B0267 demo](docs/pi-from-scratch.md) for Raspberry Pi Imager setup with an SSH username and password, camera-stack installation, the B-CamSync package, and browser preview.
 
-The [`examples/`](examples/README.md) directory contains six independent Python applications for Arducam B0267 boards, covering one or two boards on one Pi, or one or two boards per node across two Pi 5 nodes, with OpenCV windows or HTTP web preview. They use libcamera for capture. Complete the [Python installation](docs/installation.md#python); the scripts enumerate cameras automatically when run without camera arguments.
+The [`examples/`](examples/README.md) directory contains six independent Python preview applications for Arducam B0267 boards, covering one or two boards on one Pi, or one or two boards per node across two Pi 5 nodes, with OpenCV windows or HTTP web preview. A [paired still example](examples/README.md#save-one-synchronized-still-pair) saves a synchronized pair of full-size grayscale strips on one Pi 5. The scripts use libcamera for capture and enumerate cameras automatically. Complete the [Python installation](docs/installation.md#python) before running them.
 
 For a fresh Pi, use the [prebuilt core wheel](docs/installation.md#install-a-prebuilt-core-wheel-recommended) to avoid installing Rust and C++ build tools. Once the application venv is ready, run `.venv/bin/python tools/install_ci_wheel.py`. The tool anonymously downloads the rolling Release wheel for your Python version on ARM64. Use `--release vX.Y.Z` for a persistent version. The camera stack and OpenCV remain application dependencies.
 

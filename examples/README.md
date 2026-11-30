@@ -2,7 +2,7 @@
 
 For setup from a blank card, follow the [fresh Pi walkthrough](../docs/pi-from-scratch.md), starting with Raspberry Pi Imager and SSH username/password configuration.
 
-These six standalone files use application-owned libcamera capture with either local OpenCV windows or an HTTP web page. Each B0267 board supplies four views in one grayscale strip. All examples use a 5120×800, 8-bit sensor mode, a 1280×200 preview, 40 fps, 10 ms exposure, and analogue gain 1.0. Change those constants in the script when adapting the application.
+The six standalone preview scripts use application-owned libcamera capture with either local OpenCV windows or an HTTP web page. Each B0267 board supplies four views in one grayscale strip. The preview scripts use a 5120×800, 8-bit sensor mode, a 1280×200 preview, 40 fps, 10 ms exposure, and analogue gain 1.0. The [paired still example](#save-one-synchronized-still-pair) saves the full-size strips.
 
 | Hardware | OpenCV windows | HTTP web preview | Synchronization |
 | --- | --- | --- | --- |
@@ -39,6 +39,24 @@ All six scripts support `--list`, which uses the camera SDK without opening came
 The dual-board example constructs its single-node configuration in `sync_config()` and uses the first board as the phase reference. The application submits requests and reports sensor metadata through `CameraTiming`; this library chooses frame-period corrections automatically. The capture thread continues during synchronization shutdown so the adapter can confirm baseline restoration before cameras close.
 
 The terminal reports synchronization state changes. With `-v`, it also shows phase, p95, and maximum error once per second. Preview is available during startup and continues if synchronization stops or faults; a visible image alone does not establish synchronization. Readiness uses sensor timestamps and does not replace optical validation. See [the first-run guide](../docs/getting-started.md) for interpretation.
+
+## Save one synchronized still pair
+
+On one Pi 5 with two B0267 boards, run this command to wait for synchronization, capture one pair and exit. It works over SSH.
+
+```sh
+.venv/bin/python examples/opencv_still.py --output stills
+```
+
+To choose when to take the shot, wait for the prompt and press Enter. During the wait both boards keep running. The exposure budget starts when you request the shot.
+
+```sh
+.venv/bin/python examples/opencv_still.py --on-enter --fps 30 --wait 5 --output stills
+```
+
+The default is 40 Hz with a one-second budget. Choose `--wait 5` to allow the selector more time to wait for a small recent board-to-board timestamp difference. Near the deadline it nominates the next eligible pair. Both target frame numbers are fixed before exposure. A missed frame or a timestamp outside the requested window causes the command to exit with an error. The achieved timestamp difference is measured for each shot.
+
+Each successful shot creates a new subdirectory with `board-1.png`, `board-2.png` and `metadata.json`. Each PNG holds the four grayscale views on its board in one strip. The metadata records the camera IDs, target and captured frame numbers, raw sensor timestamps in nanoseconds on the Pi boot clock, absolute timestamp difference in microseconds and request-to-exposure time in milliseconds. For use outside this repository, copy [opencv_still.py](opencv_still.py) and [opencv_sync.py](opencv_sync.py) into the same directory. Use `--list` to list camera IDs or supply the reference and follower IDs in that order.
 
 ## Choose when the dual-board preview starts
 
