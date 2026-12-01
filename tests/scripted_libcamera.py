@@ -42,7 +42,8 @@ class Camera:
                             metadata=SimpleNamespace(status="success", sequence=0))
             for _ in range(2)
         ]
-        self.controls = {"FrameDurationLimits": SimpleNamespace(min=10_000, max=100_000)}
+        self.controls = {"FrameDurationLimits": SimpleNamespace(min=10_000, max=100_000),
+                         "ExposureTime": SimpleNamespace(min=1, max=100_000)}
         self.pending = deque()
         self.sequence = 0
         self.timestamp = None

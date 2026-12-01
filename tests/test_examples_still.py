@@ -1,6 +1,8 @@
 """Exercise prospective frame selection with independent camera sequence counters."""
 
 from pathlib import Path
+from contextlib import redirect_stderr
+import io
 import json
 import sys
 import tempfile
@@ -12,7 +14,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
-from opencv_still import StillCapture, StillPair, save_pair
+from opencv_still import StillCapture, StillPair, main, save_pair
 
 
 class StillPairTests(unittest.TestCase):
@@ -111,16 +113,39 @@ class StillPairTests(unittest.TestCase):
         board = SimpleNamespace(timing=SimpleNamespace(unit_id="board-1"))
         for later in (frame + 1, frame + 2):
             sensor = self.epoch + later * self.period
-            capture.handle_frame(np, board, (self.first["board-1"] + later, sensor, 25_000, None), None)
+            capture.handle_frame(np, board, (self.first["board-1"] + later, sensor, 25_000, None), None, {})
         self.assertTrue(capture.pair_ready.is_set())
         self.assertIsInstance(capture.shot_error, RuntimeError)
         self.assertFalse(capture.images)
+
+    def test_selected_frame_without_reported_exposure_rejects_shot(self):
+        frame = self.nominate()
+        capture = StillCapture.__new__(StillCapture)
+        capture.shot, capture.images, capture.shot_error = self.shot, {}, None
+        capture.lock, capture.pair_ready = threading.Lock(), threading.Event()
+        capture.sdk = SimpleNamespace(controls=SimpleNamespace(ExposureTime="ExposureTime"))
+        board = SimpleNamespace(timing=SimpleNamespace(unit_id="board-1"))
+        sensor = self.epoch + frame * self.period
+        capture.handle_frame(np, board, (self.shot.targets["board-1"], sensor, 25_000, None), None, {})
+        self.assertTrue(capture.pair_ready.is_set())
+        self.assertRegex(str(capture.shot_error), "ExposureTime")
+        self.assertFalse(capture.images)
+
+    def test_cli_rejects_shutter_longer_than_frame_period(self):
+        message = io.StringIO()
+        with patch.object(sys, "argv", ["opencv_still", "--fps", "40", "--shutter", "1/20"]), redirect_stderr(message):
+            with self.assertRaises(SystemExit) as error:
+                main()
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("requested frame period", message.getvalue())
 
     def test_nominated_pixels_survive_buffer_reuse_and_save_failure(self):
         target = self.nominate()
         capture = StillCapture.__new__(StillCapture)
         capture.shot, capture.images, capture.image_timing = self.shot, {}, {}
         capture.lock, capture.pair_ready = threading.Lock(), threading.Event()
+        capture.exposure_us = 500
+        capture.sdk = SimpleNamespace(controls=SimpleNamespace(ExposureTime="ExposureTime"))
         stream = SimpleNamespace(stride=4, size=SimpleNamespace(width=2, height=1))
         start = self.epoch + target * self.period
         with tempfile.TemporaryFile() as sdk_memory:
@@ -133,9 +158,10 @@ class StillPairTests(unittest.TestCase):
                 board = SimpleNamespace(stream=stream, timing=SimpleNamespace(unit_id=unit))
                 seq, sensor = self.shot.targets[unit], start + i * 14_000
                 with patch("opencv_still.boot_time_ns", return_value=sensor + 4_000_000):
-                    capture.handle_frame(np, board, (seq, sensor, 25_000, None), buffer)
+                    capture.handle_frame(np, board, (seq, sensor, 25_000, None), buffer,
+                                         {"ExposureTime": 492 + i})
                 self.assertEqual(capture.pair_ready.is_set(), i == 1)
-                self.assertEqual(capture.image_timing[unit], (seq, sensor))
+                self.assertEqual(capture.image_timing[unit], (seq, sensor, 492 + i))
             sdk_memory.seek(0)
             sdk_memory.write(bytes(7))
             sdk_memory.flush()
@@ -155,6 +181,7 @@ class StillPairTests(unittest.TestCase):
             self.assertEqual((published / "board-2.png").read_bytes(), bytes([2, 3]))
             metadata = json.loads((published / "metadata.json").read_text())
             self.assertEqual(metadata["timestamp_difference_us"], 14.0)
+            self.assertEqual(metadata["requested_exposure_us"], 500)
             self.assertEqual((metadata["fps"], metadata["wait_seconds"]), (40, 1))
             self.assertEqual(metadata["committed_ns"], self.shot.committed_ns)
             self.assertEqual(metadata["wait_ms"], (start + 14_000 - self.requested) / 1e6)
@@ -162,6 +189,8 @@ class StillPairTests(unittest.TestCase):
                 self.assertEqual((record["unit"], record["camera_id"], record["sequence"]), (unit, camera_id, seq))
                 self.assertEqual((record["nominated_sequence"], record["aligned_from_sequence"]), (seq, self.first[unit]))
                 self.assertEqual(record["sensor_timestamp_ns"], capture.image_timing[unit][1])
+                self.assertEqual((record["requested_exposure_us"], record["exposure_us"]),
+                                 (500, capture.image_timing[unit][2]))
                 self.assertEqual((record["width"], record["height"]), (2, 1))
             # The second encode fails after the first file was already written.
             failed = parent / "failed"

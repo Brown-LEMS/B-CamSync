@@ -51,10 +51,10 @@ On one Pi 5 with two B0267 boards, run this command to wait for synchronization,
 To choose when to take the shot, wait for the prompt and press Enter. During the wait both boards keep running. The exposure budget starts when you request the shot.
 
 ```sh
-.venv/bin/python examples/opencv_still.py --on-enter --fps 30 --wait 5 --output stills
+.venv/bin/python examples/opencv_still.py --shutter 1/1000 --on-enter --fps 30 --wait 5 --output stills
 ```
 
-The default is 40 Hz with a one-second budget. Choose `--wait 5` to allow the selector more time to wait for a small recent board-to-board timestamp difference. Near the deadline it nominates the next eligible pair. Both target frame numbers are fixed before exposure. A missed frame or a timestamp outside the requested window causes the command to exit with an error. The achieved timestamp difference is measured for each shot.
+The default is 40 Hz with a one-second budget. Set the manual exposure of both boards with `--shutter` in seconds, for example `1/100` (default) or `1/1000`. Each frame in `metadata.json` includes the requested and camera-reported exposure in microseconds (`requested_exposure_us` and `exposure_us`). Choose `--wait 5` to allow the selector more time to wait for a small recent board-to-board timestamp difference. Near the deadline it nominates the next eligible pair. Both target frame numbers are fixed before exposure. A missed frame or a timestamp outside the requested window causes the command to exit with an error. The achieved timestamp difference is measured for each shot.
 
 Each successful shot creates a new subdirectory with `board-1.png`, `board-2.png` and `metadata.json`. Each PNG holds the four grayscale views on its board in one strip. The metadata records the camera IDs, target and captured frame numbers, raw sensor timestamps in nanoseconds on the Pi boot clock, absolute timestamp difference in microseconds and request-to-exposure time in milliseconds. For use outside this repository, copy [opencv_still.py](opencv_still.py), [opencv_sync.py](opencv_sync.py) and [still_pair.py](still_pair.py) into the same directory. Use `--list` to list camera IDs or supply the reference and follower IDs in that order.
 

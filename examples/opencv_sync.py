@@ -119,9 +119,12 @@ class Capture:
 
     output_size = (1280, 200)
 
-    def __init__(self, camera_ids, config, stack, *, verbose=False):
+    def __init__(self, camera_ids, config, stack, *, verbose=False, exposure_us=10_000):
         import libcamera
         self.sdk = libcamera
+        if type(exposure_us) is not int or exposure_us <= 0:
+            raise ValueError("Exposure must be a positive integer in microseconds")
+        self.exposure_us = exposure_us
         self.manager = libcamera.CameraManager.singleton()
         self.units, self.owners, self.submitted = {}, {}, {}
         self.cookies = count()
@@ -158,8 +161,17 @@ class Capture:
             if camera.configure(configuration):
                 raise RuntimeError(f"Cannot configure camera: {camera.id}")
             self.configurations.append(configuration)
+            exposure = camera.controls[libcamera.controls.ExposureTime]
+            if not exposure.min <= exposure_us <= exposure.max:
+                raise ValueError(f"{camera.id}: requested exposure {exposure_us} us outside "
+                                 f"camera limits {exposure.min}..{exposure.max} us")
             limit = camera.controls[libcamera.controls.FrameDurationLimits]
-            timing = CameraTiming(unit.id, config.fps, max(limit.min, 10000), limit.max)
+            minimum_us = max(limit.min, exposure_us)
+            baseline_us = 1_000_000 // config.fps
+            if not minimum_us <= baseline_us <= limit.max:
+                raise ValueError(f"{camera.id}: {config.fps} fps gives period {baseline_us} us "
+                                 f"outside {minimum_us}..{limit.max} us for exposure {exposure_us} us")
+            timing = CameraTiming(unit.id, config.fps, minimum_us, limit.max)
             self.units[unit.id] = timing
             allocator = libcamera.FrameBufferAllocator(camera)
             if allocator.allocate(stream.stream) < 0:
@@ -169,7 +181,7 @@ class Capture:
                         libcamera.controls.AeEnable: False,
                         libcamera.controls.ExposureTimeMode: 1,
                         libcamera.controls.AnalogueGainMode: 1,
-                        libcamera.controls.ExposureTime: 10000,
+                        libcamera.controls.ExposureTime: exposure_us,
                         libcamera.controls.AnalogueGain: 1.0}
             board = CameraStream(camera, controls, stream, timing, allocator.buffers(stream.stream), verbose)
             self.cameras.append(board)
@@ -235,7 +247,14 @@ class Capture:
                                dtype=np.uint8, buffer=pixels, offset=offset)
             return image[:, :stream.size.width].copy()
 
-    def handle_frame(self, np, board, observation, buffer):
+    def frame_exposure_us(self, metadata):
+        """Return the camera's applied exposure for this completed request."""
+        exposure_us = metadata.get(self.sdk.controls.ExposureTime)
+        if type(exposure_us) is not int or exposure_us <= 0:
+            raise RuntimeError("Frame metadata requires a positive ExposureTime in microseconds")
+        return exposure_us
+
+    def handle_frame(self, np, board, observation, buffer, metadata):
         image = self.copy_luma(np, board.stream, buffer)
         with self.lock:
             self.images[board.timing.unit_id] = image
@@ -272,7 +291,7 @@ class Capture:
                                 else:
                                     timing.observe(*observation)
                                 if np is not None and (not starting or board.qualified is not None):
-                                    self.handle_frame(np, board, observation, buffer)
+                                    self.handle_frame(np, board, observation, buffer, metadata)
                             elif starting:
                                 board.break_streak()
                             request.reuse()

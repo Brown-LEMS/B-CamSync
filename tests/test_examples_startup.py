@@ -100,7 +100,8 @@ class StartupTests(unittest.TestCase):
             camera.stop.side_effect = lambda i=index: events.append(("stop", i))
             camera.release.side_effect = lambda i=index: events.append(("release", i))
             camera.queue_request.return_value = 0
-            camera.controls = {"FrameDurationLimits": SimpleNamespace(min=10000, max=100000)}
+            camera.controls = {"FrameDurationLimits": SimpleNamespace(min=10000, max=100000),
+                               "ExposureTime": SimpleNamespace(min=50, max=100000)}
             configuration = camera.generate_configuration.return_value
             configuration.validate.return_value = "valid"
             configuration.at.return_value = stream
@@ -131,6 +132,27 @@ class StartupTests(unittest.TestCase):
         capture = example.Capture(*arguments, stack, **options)
         stack.callback(capture.close)
         return capture, cameras, requests, manager, events
+
+    def test_shutter_reaches_camera_start_and_requires_observed_exposure(self):
+        example = load_example("opencv_sync")
+        with ExitStack() as stack:
+            capture, cameras, _, _, _ = self.fixture(example, stack, exposure_us=625)
+            capture.start(np)
+            for camera in cameras:
+                controls, = camera.start.call_args.args
+                self.assertEqual(controls["ExposureTime"], 625)
+                self.assertFalse(controls["AeEnable"])
+            self.assertEqual(capture.frame_exposure_us({"ExposureTime": 615}), 615)
+            for metadata in ({}, {"ExposureTime": 0}):
+                with self.subTest(metadata=metadata), self.assertRaisesRegex(RuntimeError, "ExposureTime"):
+                    capture.frame_exposure_us(metadata)
+
+    def test_exposure_must_fit_sensor_limits_and_frame_period(self):
+        example = load_example("opencv_sync")
+        for exposure_us, reason in ((49, "camera limits"), (25_001, "40 fps"), (100_001, "camera limits")):
+            with self.subTest(exposure_us=exposure_us), ExitStack() as stack:
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.fixture(example, stack, exposure_us=exposure_us)
 
     def test_prepare_all_requests_before_start_and_stop_before_release(self):
         for name in EXAMPLES:

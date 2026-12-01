@@ -1,12 +1,29 @@
 """Prospectively select a pair using timestamps in a common clock domain."""
 
+import argparse
 from collections import deque
+from fractions import Fraction
 from statistics import median
 
 
 UNITS = ("board-1", "board-2")
 SECOND = 1_000_000_000
 LEAD_NS = 2_000_000
+
+
+def shutter_us(seconds):
+    try:
+        microseconds = Fraction(seconds) * 1_000_000
+    except (ValueError, ZeroDivisionError) as error:
+        raise argparse.ArgumentTypeError("use seconds such as 1/100 or 0.001") from error
+    if microseconds < 1:
+        raise argparse.ArgumentTypeError("shutter must be at least one microsecond")
+    return round(microseconds)
+
+
+def add_shutter_argument(parser):
+    parser.add_argument("--shutter", dest="exposure_us", metavar="SECONDS", type=shutter_us,
+                        default=10_000, help="manual exposure in seconds, e.g. 1/100 (default) or 1/1000")
 
 
 class StillPair:
