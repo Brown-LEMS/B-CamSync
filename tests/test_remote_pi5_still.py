@@ -1,7 +1,7 @@
 """Exercise single-Pi remote acquisition and paired publication over local fixture SSH."""
 
 from contextlib import redirect_stderr
-from io import StringIO
+from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
@@ -41,6 +41,27 @@ def main(argv=None, *, request_on_ready=None):
     (checkout / "remote-result").write_text(str(pair))
     (checkout / "controls").write_text(json.dumps([args.fps, args.exposure_us, args.wait, args.camera_ids]))
     return pair
+"""
+
+FAKE_AFFINITY = """
+from contextlib import contextmanager
+import os
+from pathlib import Path
+
+@contextmanager
+def split_csi_irqs():
+    checkout = Path(os.environ["FIXTURE_CHECKOUT"])
+    active = checkout / "split-active"
+    active.touch()
+    bindings = [dict(irq=101 + i, cpu=2 + i, previous_affinity="0-3") for i in range(2)]
+    try:
+        yield bindings
+        for row in bindings:
+            row["interrupt_count"] = 100
+    finally:
+        active.unlink()
+        if (checkout / "restore-failure").exists():
+            raise RuntimeError("could not restore IRQ 102")
 """
 
 
@@ -104,6 +125,9 @@ class RemotePairTests(unittest.TestCase):
         (examples / "still_pair.py").write_bytes((remote.EXAMPLES / "still_pair.py").read_bytes())
         (examples / "still_exposure.py").write_bytes((remote.EXAMPLES / "still_exposure.py").read_bytes())
         self.enterContext(patch.object(remote, "EXAMPLES", examples))
+        irq_helper = root / "pi5_irq.py"
+        irq_helper.write_text(FAKE_AFFINITY)
+        self.enterContext(patch.object(remote, "IRQ_HELPER", irq_helper))
         self.args = remote.parse_args(["pi5-lab", "--shutter", "1/4000", "--wait", "5",
                                        "--camera-id-a", "camera-0", "--camera-id-b", "camera-1",
                                        "--output", str(self.output), "--remote-dir", str(self.checkout),
@@ -136,7 +160,40 @@ class RemotePairTests(unittest.TestCase):
             saved = remote.shoot(self.args)
         enter.assert_called_once()
         self.assert_pair_files(saved)
+        self.assertNotIn("csi_irq_affinity", json.loads((saved / "metadata.json").read_text()))
         self.assertFalse(Path((self.checkout / "remote-result").read_text()).exists())
+
+    def test_split_irqs_are_active_at_readiness_and_recorded_after_restoration(self):
+        self.args.split_csi_irqs = True
+        self.args.on_enter = True
+        active = self.checkout / "split-active"
+        with patch("builtins.input", side_effect=lambda prompt: self.assertTrue(active.is_file())):
+            saved = remote.shoot(self.args)
+        self.assertFalse(active.exists())
+        self.assert_pair_files(saved)
+        routing = json.loads((saved / "metadata.json").read_text())["csi_irq_affinity"]
+        self.assertEqual([(b["irq"], b["cpu"], b["interrupt_count"]) for b in routing], [(101, 2, 100), (102, 3, 100)])
+
+    def test_irq_restore_failure_prevents_publication_and_reaches_operator(self):
+        self.args.split_csi_irqs = True
+        (self.checkout / "restore-failure").touch()
+        with self.assertRaisesRegex(RuntimeError, "could not restore IRQ 102"):
+            remote.shoot(self.args)
+        self.assertFalse((self.checkout / "split-active").exists())
+        self.assertEqual(list(self.output.iterdir()), [])
+
+    def test_split_request_requires_evidence_on_both_cpus(self):
+        self.args.split_csi_irqs = True
+        rows = [dict(irq=101, cpu=2, interrupt_count=110), dict(irq=102, cpu=3, interrupt_count=109)]
+        for evidence in (None, [rows[0], rows[0]], [rows[0], {**rows[1], "cpu": 2}],
+                         [rows[0], {**rows[1], "interrupt_count": 0}]):
+            with self.subTest(evidence=evidence):
+                payload = dict(self.metadata)
+                if evidence is not None:
+                    payload["csi_irq_affinity"] = evidence
+                stream = BytesIO(json.dumps({"event": "saved", "metadata": payload}).encode())
+                with self.assertRaisesRegex(ValueError, "CSI IRQ bindings"):
+                    remote.retrieve(stream, self.args, self.output)
 
     def test_failed_remote_shutter_check_reaches_operator_before_ready(self):
         (self.checkout / "bad-shutter").touch()
@@ -163,10 +220,12 @@ with subprocess.Popen(["/bin/sh", "-c", sys.argv[-1]], stdout=subprocess.PIPE) a
 
     def test_closed_operator_input_cancels_the_ready_worker(self):
         self.args.on_enter = True
+        self.args.split_csi_irqs = True
         with patch("builtins.input", side_effect=EOFError), self.assertRaises(EOFError):
             remote.shoot(self.args)
         scratch = Path((self.checkout / "ready").read_text())
         self.assertFalse(scratch.exists())
+        self.assertFalse((self.checkout / "split-active").exists())
         self.assertFalse((self.checkout / "remote-result").exists())
         self.assertEqual(list(self.output.iterdir()), [])
 

@@ -1,5 +1,6 @@
 """Run the single-Pi still example and stream its two PNGs back to the workstation."""
 
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -40,12 +41,26 @@ def run(output):
         from opencv_still import main
 
         try:
-            shot = main(["--output", temporary, *sys.argv[1:]], request_on_ready=request_on_ready)
+            bindings = None
+            with ExitStack() as stack:
+                if "pi5_irq.py" in sources:
+                    (scratch / "pi5_irq.py").write_text(sources["pi5_irq.py"])
+                    from pi5_irq import split_csi_irqs
+
+                    for sig in (signal.SIGHUP, signal.SIGTERM):
+                        previous = signal.signal(sig, signal.default_int_handler)
+                        stack.callback(signal.signal, sig, previous)
+                    bindings = stack.enter_context(split_csi_irqs())
+                    print("CSI IRQ affinity: " + ", ".join(f"IRQ {b['irq']} on CPU{b['cpu']}" for b in bindings),
+                          flush=True)
+                shot = main(["--output", temporary, *sys.argv[1:]], request_on_ready=request_on_ready)
         except (OSError, RuntimeError, ValueError) as error:
             output.write(json.dumps({"event": "error", "message": str(error)}).encode() + b"\n")
             output.flush()
             raise
         metadata = json.loads((shot / "metadata.json").read_text())
+        if bindings is not None:
+            metadata["csi_irq_affinity"] = bindings
         images = [shot / filename for filename in ("board-1.png", "board-2.png")]
         for frame, path in zip(metadata["frames"], images, strict=True):
             with path.open("rb") as source:

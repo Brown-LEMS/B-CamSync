@@ -17,6 +17,9 @@ from still_exposure import LINE_TOLERANCE_US, SHUTTER_ATTEMPTS, response_passes
 from still_pair import UNITS
 
 
+IRQ_HELPER = Path(pi5_node.__file__).with_name("pi5_irq.py")
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host", nargs="?", default="bapd8@192.168.0.106", help="Pi 5 SSH target (default %(default)s)")
@@ -25,6 +28,8 @@ def parse_args(argv=None):
     parser.add_argument("--camera-id-a", help="reference camera ID (board-1)")
     parser.add_argument("--camera-id-b", help="follower camera ID (board-2)")
     parser.add_argument("--fps", type=int, default=40, help="sensor frame rate (default 40)")
+    parser.add_argument("--split-csi-irqs", action="store_true",
+                        help="route the two Pi 5 CSI interrupts to CPUs 2 and 3 for this capture")
     add_shutter_argument(parser)
     parser.add_argument("--wait", type=int, choices=(1, 5), default=1, help="maximum request-to-exposure time in seconds")
     parser.add_argument("--on-enter", action="store_true", help="wait for workstation Enter after synchronization")
@@ -87,6 +92,14 @@ def verify_shutter_check(frame):
 def retrieve(stream, args, staging):
     metadata = event(stream, "saved")["metadata"]
     frames = metadata["frames"]
+    if args.split_csi_irqs:
+        bindings = metadata.get("csi_irq_affinity")
+        if (not isinstance(bindings, list) or len(bindings) != 2
+                or not all(isinstance(row, dict) and type(row.get("irq")) is int and row["irq"] > 0
+                           and type(row.get("cpu")) is int and type(row.get("interrupt_count")) is int
+                           and row["interrupt_count"] > 0 for row in bindings)
+                or len({row["irq"] for row in bindings}) != 2 or {row["cpu"] for row in bindings} != {2, 3}):
+            raise ValueError("Pi 5 did not confirm distinct CSI IRQ bindings on CPUs 2 and 3")
     if (metadata["requested_exposure_us"] != args.exposure_us or metadata["fps"] != args.fps
             or metadata["wait_seconds"] != args.wait or [row["unit"] for row in frames] != list(UNITS)):
         raise ValueError("Pi 5 returned a different shot configuration")
@@ -121,6 +134,8 @@ def retrieve(stream, args, staging):
 
 def shoot(args):
     sources = {name: (EXAMPLES / name).read_text() for name in pi5_node.MODULES}
+    if args.split_csi_irqs:
+        sources[IRQ_HELPER.name] = IRQ_HELPER.read_text()
     args.output.mkdir(parents=True, exist_ok=True)
     print(f"Starting both cameras on {args.host}...", file=sys.stderr, flush=True)
     with tempfile.TemporaryDirectory(dir=args.output) as temporary:
