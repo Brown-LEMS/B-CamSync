@@ -91,6 +91,19 @@ The recording run writes `board-a1.avi` and `board-a2.avi`, each a 1280×200 MJP
 
 [`managed/capture.py`](managed/capture.py), [`managed/preview.py`](managed/preview.py), and [`managed/preview_record.py`](managed/preview_record.py) use the optional managed capture add-on. Keep the two browser scripts together. [`manage_group.py`](manage_group.py) uses the separately installed host client. Their deployment commands and managed recording format are described in [deployment](../docs/deployment.md).
 
+## Remote paired stills
+
+Run [remote_still.py](remote_still.py) on the development workstation to take one synchronized shot of an optical target with one B0267 on each of two Pis. The first SSH target is the reference. Each Pi needs a working checkout, its project virtual environment, libcamera, the B-CamSync core, NumPy, OpenCV and chrony. The workstation uses Python 3.11 or later and OpenSSH. Verify that both SSH targets are reachable with noninteractive authentication.
+
+```sh
+.venv/bin/python tools/remote_still.py bapd8@192.168.0.100 bapd8@192.168.0.101 \
+  --remote-dir /home/bapd8/B-CamSync --fps 40 --on-enter --wait 5 --output results/target-stills
+```
+
+Aim the cameras at the target before pressing Enter at the ready prompt. Omit `--on-enter` to request the pair as soon as both boards are ready. As in the [single-Pi example](../examples/README.md#save-one-synchronized-still-pair), `--wait 1` (default) or `--wait 5` sets the exposure budget. The reference timestamps the request when it receives it. PNG encoding and SSH transfer can finish after that deadline. For SSH aliases, supply the Pi-to-Pi Ethernet addresses with `--address-a` and `--address-b`. The launcher sends its worker over SSH for each shot and loads the existing capture and synchronization examples from the specified Pi checkout.
+
+The tool uses recent paired timestamps to select a future aligned frame index, reserving one extra frame period to deliver the nomination over SSH. Each Pi arms its own camera sequence and copies the corresponding full-resolution grayscale strip. Both exposures must follow the later arm time and fall within the requested window. The workstation publishes a shot directory after it has verified both downloads against the SHA-256 hashes from the Pis. The lossless `board-a1.png` and `board-b1.png` each retain all four 1280 × 800 views. Use the target visible in these images to measure exposure skew. The timestamp difference in `metadata.json` is computed in the estimated common clock domain. Node addresses, local sensor timestamps, mapped times and mapping uncertainty are recorded alongside the target and captured sequence numbers.
+
 ## Remote desktop preview
 
 Run `remote_preview.py` on your development workstation. It uses Python 3.11 or later, OpenSSH, and FFmpeg's `ffplay`; it imports no B-CamSync package, camera SDK, OpenCV, or NumPy. The remote Pi must already have this repository, its working camera environment, and a completed camera configuration. SSH must work noninteractively using your normal host configuration, keys, and known-host entry.

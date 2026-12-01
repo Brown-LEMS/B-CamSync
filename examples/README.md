@@ -56,7 +56,9 @@ To choose when to take the shot, wait for the prompt and press Enter. During the
 
 The default is 40 Hz with a one-second budget. Choose `--wait 5` to allow the selector more time to wait for a small recent board-to-board timestamp difference. Near the deadline it nominates the next eligible pair. Both target frame numbers are fixed before exposure. A missed frame or a timestamp outside the requested window causes the command to exit with an error. The achieved timestamp difference is measured for each shot.
 
-Each successful shot creates a new subdirectory with `board-1.png`, `board-2.png` and `metadata.json`. Each PNG holds the four grayscale views on its board in one strip. The metadata records the camera IDs, target and captured frame numbers, raw sensor timestamps in nanoseconds on the Pi boot clock, absolute timestamp difference in microseconds and request-to-exposure time in milliseconds. For use outside this repository, copy [opencv_still.py](opencv_still.py) and [opencv_sync.py](opencv_sync.py) into the same directory. Use `--list` to list camera IDs or supply the reference and follower IDs in that order.
+Each successful shot creates a new subdirectory with `board-1.png`, `board-2.png` and `metadata.json`. Each PNG holds the four grayscale views on its board in one strip. The metadata records the camera IDs, target and captured frame numbers, raw sensor timestamps in nanoseconds on the Pi boot clock, absolute timestamp difference in microseconds and request-to-exposure time in milliseconds. For use outside this repository, copy [opencv_still.py](opencv_still.py), [opencv_sync.py](opencv_sync.py) and [still_pair.py](still_pair.py) into the same directory. Use `--list` to list camera IDs or supply the reference and follower IDs in that order.
+
+For one board on each of two Pis, run the [remote paired still tool](../tools/README.md#remote-paired-stills) on your workstation to coordinate the shot and retrieve both full-resolution images.
 
 ## Choose when the dual-board preview starts
 
