@@ -1,6 +1,7 @@
 """Save one prospectively selected pair of B0267 board images on a single Pi 5."""
 
 import argparse
+from collections.abc import Callable
 from contextlib import ExitStack
 import json
 import os
@@ -92,7 +93,8 @@ def check_ready(session, capture):
     return status
 
 
-def main():
+def main(argv=None, *, request_on_ready: Callable[[], None] | None = None) -> Path | None:
+    """Return the saved pair's directory; a request callback may wait once both boards are ready."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("camera_ids", nargs="*", help="Reference and follower camera IDs (auto-detected by default)")
     parser.add_argument("--list", action="store_true", help="List camera IDs and exit")
@@ -102,7 +104,7 @@ def main():
     parser.add_argument("--on-enter", action="store_true", help="Wait for Enter to request the shot after synchronization")
     parser.add_argument("--output", type=Path, default=Path("stills"), help="Parent directory for saved shots")
     parser.add_argument("-v", "--verbose", action="store_true", help="Show camera startup diagnostics")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.fps <= 0 or len(args.camera_ids) not in (0, 2) or len(set(args.camera_ids)) != len(args.camera_ids):
         parser.error("provide a positive frame rate and either zero or two distinct camera IDs")
     if args.exposure_us > 1_000_000 // args.fps:
@@ -142,7 +144,9 @@ def main():
             shot = StillPair(args.fps, aligned, args.wait)
             with capture.lock:
                 capture.shot = shot
-            if args.on_enter:
+            if request_on_ready is not None:
+                request_on_ready()
+            elif args.on_enter:
                 input("Ready. Press Enter to take one synchronized shot. ")
             check_ready(session, capture)
             print(f"Requesting a frame pair within {args.wait} s...", flush=True)
@@ -159,7 +163,7 @@ def main():
         finally:
             # Keep the capture thread alive for the controller's baseline restoration.
             session.stop()
-    save_pair(args.output, capture, shot, ids)
+    return save_pair(args.output, capture, shot, ids)
 
 
 if __name__ == "__main__":

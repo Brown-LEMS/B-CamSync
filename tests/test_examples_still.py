@@ -4,6 +4,7 @@ from pathlib import Path
 from contextlib import redirect_stderr
 import io
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -15,6 +16,44 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
 from opencv_still import StillCapture, StillPair, main, save_pair
+
+
+class StillRequestTests(unittest.TestCase):
+    def setUp(self):
+        self.capture = Mock(lock=threading.Lock(), error=None, shot_error=None)
+        self.session = Mock()
+        units = [SimpleNamespace(unit_id=unit, aligned_from_sequence=seq)
+                 for unit, seq in (("board-1", 101), ("board-2", 914))]
+        self.session.status.return_value = SimpleNamespace(ready=True, units=units)
+        self.capture.pair_ready.wait.return_value = True
+        config = Mock(nodes=[SimpleNamespace(id="pi5")])
+        self.enterContext(patch.dict(os.environ))
+        self.enterContext(patch.dict(sys.modules, {"cv2": Mock()}))
+        self.enterContext(patch("opencv_still.sync_config", return_value=config))
+        self.enterContext(patch("opencv_still.SyncSession", return_value=self.session))
+        self.enterContext(patch("opencv_still.StillCapture", return_value=self.capture))
+        self.clock = self.enterContext(patch("opencv_still.boot_time_ns", return_value=1234))
+        self.save = self.enterContext(patch("opencv_still.save_pair", return_value=Path("stills/shot-1234")))
+
+    def test_remote_request_starts_budget_after_ready_and_returns_published_pair(self):
+        def receive_request():
+            self.session.wait_ready.assert_called_once()
+            self.assertEqual(self.capture.shot.aligned, {"board-1": 101, "board-2": 914})
+            self.assertIsNone(self.capture.shot.request_ns)
+            self.clock.assert_not_called()
+
+        result = main(["reference", "follower", "--shutter", "1/1000"], request_on_ready=receive_request)
+        self.assertEqual(result, Path("stills/shot-1234"))
+        self.assertEqual(self.capture.shot.request_ns, 1234)
+        self.save.assert_called_once_with(Path("stills"), self.capture, self.capture.shot, ["reference", "follower"])
+
+    def test_eof_before_request_stops_session_and_closes_cameras_without_saving(self):
+        with self.assertRaises(EOFError):
+            main(["reference", "follower"], request_on_ready=Mock(side_effect=EOFError))
+        self.session.stop.assert_called_once()
+        self.capture.close.assert_called_once()
+        self.clock.assert_not_called()
+        self.save.assert_not_called()
 
 
 class StillPairTests(unittest.TestCase):
