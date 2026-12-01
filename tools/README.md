@@ -93,16 +93,31 @@ The recording run writes `board-a1.avi` and `board-a2.avi`, each a 1280×200 MJP
 
 ## Remote paired stills
 
-Run [remote_still.py](remote_still.py) on the development workstation to take one synchronized shot of an optical target with one B0267 on each of two Pis. The first SSH target is the reference. Each Pi needs a working checkout, its project virtual environment, libcamera, the B-CamSync core, NumPy, OpenCV and chrony. The workstation uses Python 3.11 or later and OpenSSH. Verify that both SSH targets are reachable with noninteractive authentication.
+Run [remote_still.py](remote_still.py) on the development workstation to take one synchronized shot of an optical target with one B0267 on each Pi. The default SSH targets are `bapd8@192.168.0.100` (reference) and `bapd8@192.168.0.101` (follower). Each Pi needs a working checkout at `~/B-CamSync`, its project virtual environment, libcamera, the B-CamSync core, NumPy, OpenCV and chrony. The workstation needs Python 3.11 or later and noninteractive SSH access to both Pis.
 
 ```sh
-.venv/bin/python tools/remote_still.py bapd8@192.168.0.100 bapd8@192.168.0.101 \
-  --remote-dir /home/bapd8/B-CamSync --fps 40 --on-enter --wait 5 --output results/target-stills
+# Target with 0.25 ms graduations
+.venv/bin/python tools/remote_still.py --shutter 1/100 --on-enter --output results/target-stills
+
+# Target with 0.02 ms graduations
+.venv/bin/python tools/remote_still.py --shutter 1/1000 --on-enter --output results/target-stills
 ```
 
-Aim the cameras at the target before pressing Enter at the ready prompt. Omit `--on-enter` to request the pair as soon as both boards are ready. As in the [single-Pi example](../examples/README.md#save-one-synchronized-still-pair), `--wait 1` (default) or `--wait 5` sets the exposure budget. The reference timestamps the request when it receives it. PNG encoding and SSH transfer can finish after that deadline. For SSH aliases, supply the Pi-to-Pi Ethernet addresses with `--address-a` and `--address-b`. The launcher sends its worker over SSH for each shot and loads the existing capture and synchronization examples from the specified Pi checkout.
+The shutter is the manual exposure time on both boards, in seconds (`1/100` by default). Press Enter at the ready prompt to request the shot. Omit `--on-enter` for an automatic shot once both boards are ready. As in the [single-Pi example](../examples/README.md#save-one-synchronized-still-pair), `--wait 1` (default) or `--wait 5` limits the time from the reference receiving the request to both exposures. PNG encoding and SSH transfer can finish after that deadline.
 
-The tool uses recent paired timestamps to select a future aligned frame index, reserving one extra frame period to deliver the nomination over SSH. Each Pi arms its own camera sequence and copies the corresponding full-resolution grayscale strip. Both exposures must follow the later arm time and fall within the requested window. The workstation publishes a shot directory after it has verified both downloads against the SHA-256 hashes from the Pis. The lossless `board-a1.png` and `board-b1.png` each retain all four 1280 × 800 views. Use the target visible in these images to measure exposure skew. The timestamp difference in `metadata.json` is computed in the estimated common clock domain. Node addresses, local sensor timestamps, mapped times and mapping uncertainty are recorded alongside the target and captured sequence numbers.
+To override the default nodes, pass two positional SSH destinations in reference/follower order. For SSH aliases, also supply the Pi-to-Pi Ethernet addresses with `--address-a` and `--address-b`. Use `--remote-dir` for another checkout location. The launcher stages its worker and capture code in a temporary directory for each run and uses the Pi checkout's synchronization configuration.
+
+The tool uses recent paired timestamps to select a future aligned frame index, reserving one extra frame period to deliver the nomination over SSH. Each Pi arms its own camera sequence and copies the corresponding full-resolution grayscale strip. Both exposures must follow the later arm time and fall within the requested window. The workstation publishes a shot directory after it has verified both downloads against the SHA-256 hashes from the Pis. The lossless `board-a1.png` and `board-b1.png` each retain all four 1280 × 800 views. Use the target visible in these images to measure exposure skew. The timestamp difference in `metadata.json` is computed in the estimated common clock domain. Each frame records its requested exposure (`requested_exposure_us`) and camera-reported exposure (`exposure_us`) in microseconds, along with the node address, sensor and mapped timestamps, mapping uncertainty and nominated and captured sequence numbers.
+
+## Dual-Pi aiming preview
+
+Run [remote_dual_preview.py](remote_dual_preview.py) on a workstation with FFmpeg's `ffplay` installed. It uses the same default SSH targets, camera selection and shutter settings as the paired still tool. For the 0.02 ms target, open the window with:
+
+```sh
+.venv/bin/python tools/remote_dual_preview.py --shutter 1/1000
+```
+
+The top row shows the reference Pi and the bottom row shows the follower. Each row contains the board's four views and displays its address, frame sequence and camera-reported exposure. Both cameras run at 40 fps by default and each sends its latest view at 8 fps. Use `--preview-fps` to change the display rate. The two live rows update independently for framing and focus. Press Q or Esc in the window, or close it, to release both cameras before taking a synchronized full-resolution still.
 
 ## Remote desktop preview
 
