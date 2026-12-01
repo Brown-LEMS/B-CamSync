@@ -6,6 +6,7 @@ ARDUCAM_INSTALLER_SHA256="19fa43e023ebd17c1b13c2925775eb6830395c249bec94fe441c70
 BOOT_CONFIG="/boot/firmware/config.txt"
 CAMERA_PORT="${1:-}"
 LOG_ROOT="/var/log/bapd8/rpi-b0267-camera-stack"
+TOOLS_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
 usage() {
     echo "Usage: sudo $0 [cam1|cam0]" >&2
@@ -132,6 +133,10 @@ cp "$BOOT_CONFIG" "$LOG_DIR/config.after.txt"
 sha256sum "$BOOT_CONFIG" >"$LOG_DIR/config.after.sha256"
 dpkg-query -W | awk '$1 ~ /^(libcamera|rpicam-apps|python3-libcamera|python3-picamera2|libpisp)/' >"$LOG_DIR/packages.after.txt"
 rpicam-still --version >"$LOG_DIR/rpicam-version.txt" 2>&1
+
+if [[ "$RPI_MODEL" == "Raspberry Pi 5"* && -z "$CAMERA_PORT" ]]; then
+    bash "$TOOLS_DIR/pi5_csi_irq/install.sh"
+fi
 
 sync
 echo "Arducam B0267 camera stack installation completed."
