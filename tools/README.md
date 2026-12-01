@@ -111,11 +111,17 @@ The tool uses recent paired timestamps to select a future aligned frame index, r
 
 ## Remote stills with two boards on one Pi 5
 
-Run [remote_pi5_still.py](remote_pi5_still.py) on the development workstation. It defaults to `bapd8@192.168.0.106` and the project virtual environment in `~/B-CamSync`. The Pi runs the [single-Pi still example](../examples/README.md#save-one-synchronized-still-pair) from a temporary copy of the workstation's example files. For a target with 0.02 ms graduations, use:
+Run [remote_pi5_still.py](remote_pi5_still.py) on the development workstation. It defaults to `bapd8@192.168.0.106` and the project virtual environment in `~/B-CamSync`. The Pi runs the [single-Pi still example](../examples/README.md#save-one-synchronized-still-pair) from a temporary copy of the workstation's example files. Choose the shutter for the target's graduation.
 
 ```sh
+# Target with 20 µs graduations
 .venv/bin/python tools/remote_pi5_still.py --shutter 1/1000 --on-enter --output results/pi5-target-stills
+
+# Target with 5 µs graduations (250 µs requested exposure)
+.venv/bin/python tools/remote_pi5_still.py --shutter 1/4000 --on-enter --output results/pi5-target-stills
 ```
+
+On the dual-B0267 Pi 5 at 5120 × 800 and 40 Hz, a verified `1/4000` shot reported 245 µs on both boards. The sensor sets exposure in 24.5 µs lines in this mode. Use the per-frame `exposure_us` field when comparing the illuminated span with the target graduations.
 
 Keep a visibly lit, steady scene in all four views of both boards during startup. Before synchronization, the Pi measures the response at the requested shutter, temporarily changes the shutter, then restores it. A failed optical check reopens both cameras, with at most three opens for this check. Press Enter when both boards are ready. Omit `--on-enter` for an automatic request. The same `--fps` (default 40), `--shutter` (default 1/100 s) and `--wait` (1 or 5 s) options apply. The Pi timestamps the request, nominates the two future camera sequences and captures them on its shared boot clock. Pass an optional SSH target to use a different Pi, or specify both `--camera-id-a` and `--camera-id-b` to override the default sorted camera order.
 

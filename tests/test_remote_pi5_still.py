@@ -80,15 +80,15 @@ class RemotePairTests(unittest.TestCase):
             unit = f"board-{i + 1}"
             filename = unit + ".png"
             (self.fixture / filename).write_bytes(board_png(80 + i))
-            check = dict(requested_us=1000, probe_us=10_000, attempt=1,
-                         before_exposure_us=980 + i, probe_exposure_us=9996, restored_exposure_us=980 + i,
+            check = dict(requested_us=250, probe_us=2500, attempt=1,
+                         before_exposure_us=245 + i, probe_exposure_us=2499, restored_exposure_us=245 + i,
                          before_luma=[18, 15, 30, 24], probe_luma=[87, 80, 175, 140], restored_luma=[18, 16, 29, 24])
             frames.append(dict(unit=unit, filename=filename, camera_id=f"camera-{i}",
                                sequence=156 + i, nominated_sequence=156 + i, aligned_from_sequence=100 + i,
                                sensor_timestamp_ns=1_040_000_000 + 12_000 * i,
-                               requested_exposure_us=1000, exposure_us=980 + i, width=5120, height=800,
+                               requested_exposure_us=250, exposure_us=245 + i, width=5120, height=800,
                                shutter_check=check))
-        self.metadata = dict(fps=40, wait_seconds=5, requested_exposure_us=1000, request_ns=1_000_000_000,
+        self.metadata = dict(fps=40, wait_seconds=5, requested_exposure_us=250, request_ns=1_000_000_000,
                              committed_ns=1_015_000_000, deadline_ns=6_000_000_000, reason="low_phase",
                              frames=frames, timestamp_difference_us=12.0, wait_ms=40.012)
         (self.fixture / "metadata.json").write_text(json.dumps(self.metadata))
@@ -104,7 +104,7 @@ class RemotePairTests(unittest.TestCase):
         (examples / "still_pair.py").write_bytes((remote.EXAMPLES / "still_pair.py").read_bytes())
         (examples / "still_exposure.py").write_bytes((remote.EXAMPLES / "still_exposure.py").read_bytes())
         self.enterContext(patch.object(remote, "EXAMPLES", examples))
-        self.args = remote.parse_args(["pi5-lab", "--shutter", "1/1000", "--wait", "5",
+        self.args = remote.parse_args(["pi5-lab", "--shutter", "1/4000", "--wait", "5",
                                        "--camera-id-a", "camera-0", "--camera-id-b", "camera-1",
                                        "--output", str(self.output), "--remote-dir", str(self.checkout),
                                        "--remote-python", sys.executable])
@@ -117,11 +117,12 @@ class RemotePairTests(unittest.TestCase):
         result = json.loads((saved / "metadata.json").read_text())
         self.assertEqual((result["clock_domain"], result["ssh_host"]), ("local", "pi5-lab"))
         self.assertEqual(result["timestamp_difference_us"], 12)
-        self.assertEqual([r["exposure_us"] for r in result["frames"]], [980, 981])
+        self.assertEqual(result["requested_exposure_us"], 250)
+        self.assertEqual([r["exposure_us"] for r in result["frames"]], [245, 246])
         for frame, expected in zip(result["frames"], self.metadata["frames"]):
             self.assertEqual(frame["sensor_timestamp_ns"], expected["sensor_timestamp_ns"])
             self.assertEqual(frame["shutter_check"], expected["shutter_check"])
-        self.assertEqual(json.loads((self.checkout / "controls").read_text()), [40, 1000, 5, ["camera-0", "camera-1"]])
+        self.assertEqual(json.loads((self.checkout / "controls").read_text()), [40, 250, 5, ["camera-0", "camera-1"]])
 
     def test_enter_at_readiness_returns_both_boards_and_their_capture_metadata(self):
         self.args.on_enter = True
@@ -186,7 +187,7 @@ with subprocess.Popen(["/bin/sh", "-c", sys.argv[-1]], stdout=subprocess.PIPE) a
     def test_bad_shutter_evidence_prevents_publication(self):
         frame = self.metadata["frames"][1]
         good = frame.pop("shutter_check")
-        for changes in (None, {"restored_exposure_us": 980}, {"probe_luma": [87, 80, 30, 140]},
+        for changes in (None, {"restored_exposure_us": 245}, {"probe_luma": [87, 80, 30, 140]},
                         {"probe_exposure_us": good["before_exposure_us"]}, {"attempt": 4},
                         {"probe_luma": [87, 80, float("inf"), 140]}):
             with self.subTest(changes=changes):

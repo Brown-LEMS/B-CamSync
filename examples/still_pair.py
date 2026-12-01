@@ -23,7 +23,7 @@ def shutter_us(seconds):
 
 def add_shutter_argument(parser):
     parser.add_argument("--shutter", dest="exposure_us", metavar="SECONDS", type=shutter_us,
-                        default=10_000, help="manual exposure in seconds, e.g. 1/100 (default) or 1/1000")
+                        default=10_000, help="manual exposure in seconds, e.g. 1/100 (default), 1/1000 or 1/4000")
 
 
 class StillPair:
