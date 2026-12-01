@@ -1,8 +1,10 @@
 """Workstation arguments and SSH launch for a camera worker on either lab Pi."""
 
+import hashlib
 from ipaddress import IPv4Address
 from pathlib import Path
 import shlex
+import struct
 import sys
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
@@ -13,6 +15,18 @@ from still_pair import add_shutter_argument
 NODES = ("node-a", "node-b")
 SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
        "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", "--"]
+
+
+def verify_still_image(path, expected_sha256):
+    """Verify the transferred file and the required full-resolution grayscale PNG format."""
+    with path.open("rb") as image:
+        if hashlib.file_digest(image, "sha256").hexdigest() != expected_sha256:
+            raise ValueError(f"{path.name}: SHA-256 mismatch")
+        image.seek(0)
+        header = image.read(26)
+    if (header[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" or
+            header[16:26] != struct.pack(">IIBB", 5120, 800, 8, 0)):
+        raise ValueError(f"{path.name}: expected a 5120 x 800 grayscale 8-bit PNG")
 
 
 def add_camera_arguments(parser):

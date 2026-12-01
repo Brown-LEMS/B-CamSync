@@ -3,13 +3,11 @@
 
 import argparse
 from contextlib import contextmanager, suppress
-import hashlib
 import json
 from pathlib import Path
 import queue
 import select
 import shlex
-import struct
 import subprocess
 import sys
 import tempfile
@@ -18,7 +16,8 @@ import time
 from uuid import uuid4
 
 from distributed_still.coordinator import run_shot
-from distributed_still.remote import NODES, SSH, add_camera_arguments, validate_camera_arguments, worker_command
+from distributed_still.remote import (NODES, SSH, add_camera_arguments, validate_camera_arguments,
+                                      verify_still_image, worker_command)
 
 
 WORKER = Path(__file__).parent / "distributed_still" / "node.py"
@@ -126,15 +125,7 @@ def download(host, remote_path, destination, expected_sha256):
     with destination.open("xb") as image:
         subprocess.run([*SSH, host, shlex.join(["cat", "--", remote_path])],
                        stdin=subprocess.DEVNULL, stdout=image, check=True, timeout=90)
-    with destination.open("rb") as image:
-        digest = hashlib.file_digest(image, "sha256").hexdigest()
-        if digest != expected_sha256:
-            raise ValueError(f"{destination.name}: SHA-256 mismatch")
-        image.seek(0)
-        header = image.read(26)
-    if (header[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" or
-            header[16:26] != struct.pack(">IIBB", 5120, 800, 8, 0)):
-        raise ValueError(f"{destination.name}: expected a 5120 x 800 grayscale 8-bit PNG")
+    verify_still_image(destination, expected_sha256)
 
 
 def shoot(args):
