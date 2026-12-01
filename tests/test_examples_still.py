@@ -15,12 +15,14 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
-from opencv_still import StillCapture, StillPair, main, save_pair
+from opencv_still import ShutterResponseError, StillCapture, StillPair, main, save_pair
+from opencv_still import STAGE_FRAMES
 
 
 class StillRequestTests(unittest.TestCase):
     def setUp(self):
         self.capture = Mock(lock=threading.Lock(), error=None, shot_error=None)
+        self.capture.shutter_check = {"board-1": {}, "board-2": {}}
         self.session = Mock()
         units = [SimpleNamespace(unit_id=unit, aligned_from_sequence=seq)
                  for unit, seq in (("board-1", 101), ("board-2", 914))]
@@ -30,8 +32,8 @@ class StillRequestTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ))
         self.enterContext(patch.dict(sys.modules, {"cv2": Mock()}))
         self.enterContext(patch("opencv_still.sync_config", return_value=config))
-        self.enterContext(patch("opencv_still.SyncSession", return_value=self.session))
-        self.enterContext(patch("opencv_still.StillCapture", return_value=self.capture))
+        self.new_session = self.enterContext(patch("opencv_still.SyncSession", return_value=self.session))
+        self.new_capture = self.enterContext(patch("opencv_still.StillCapture", return_value=self.capture))
         self.clock = self.enterContext(patch("opencv_still.boot_time_ns", return_value=1234))
         self.save = self.enterContext(patch("opencv_still.save_pair", return_value=Path("stills/shot-1234")))
 
@@ -54,6 +56,119 @@ class StillRequestTests(unittest.TestCase):
         self.capture.close.assert_called_once()
         self.clock.assert_not_called()
         self.save.assert_not_called()
+
+    def test_unresponsive_pair_is_released_before_reopening_and_syncing(self):
+        faulty = Mock()
+        faulty.verify_shutter.side_effect = ShutterResponseError("board-1 did not respond")
+        released = []
+
+        def acquire(ids, config, stack, **options):
+            if self.new_capture.call_count == 1:
+                stack.callback(released.append, "first")
+                return faulty
+            faulty.close.assert_called_once()
+            self.assertEqual(released, ["first"])
+            self.new_session.assert_not_called()
+            stack.callback(released.append, "second")
+            return self.capture
+
+        self.new_capture.side_effect = acquire
+
+        def press_enter():
+            self.capture.verify_shutter.assert_called_once_with(np)
+            self.session.wait_ready.assert_called_once()
+            self.capture.close.assert_not_called()
+            self.assertEqual([v["attempt"] for v in self.capture.shutter_check.values()], [2, 2])
+            self.assertEqual(released, ["first"])
+            self.clock.assert_not_called()
+
+        main(["a", "b", "--shutter", "1/1000"], request_on_ready=press_enter)
+        self.assertEqual(self.new_capture.call_count, 2)
+        for capture in (faulty, self.capture):
+            capture.start.assert_called_once_with(np)
+            capture.close.assert_called_once()
+        self.assertEqual(released, ["first", "second"])
+        self.save.assert_called_once()
+
+    def test_three_failed_pairs_end_before_sync_or_operator_request(self):
+        captures = [Mock() for _ in range(3)]
+        for capture in captures:
+            capture.verify_shutter.side_effect = ShutterResponseError("board-2 did not respond")
+        self.new_capture.side_effect = captures
+        operator = Mock()
+        with self.assertRaises(RuntimeError):
+            main(["a", "b"], request_on_ready=operator)
+        self.assertEqual(self.new_capture.call_count, len(captures))
+        for capture in captures:
+            capture.close.assert_called_once()
+        self.new_session.assert_not_called()
+        operator.assert_not_called()
+        self.clock.assert_not_called()
+        self.save.assert_not_called()
+
+    def test_unrelated_camera_error_is_propagated_without_a_shutter_retry(self):
+        self.capture.start.side_effect = RuntimeError("camera disconnected")
+        with self.assertRaisesRegex(RuntimeError, "camera disconnected"):
+            main(["a", "b"])
+        self.new_capture.assert_called_once()
+        self.capture.close.assert_called_once()
+        self.new_session.assert_not_called()
+        self.save.assert_not_called()
+
+
+class ExposureStageTests(unittest.TestCase):
+    def test_verification_uses_settled_pixels_on_each_board_and_returns_to_the_requested_shutter(self):
+        capture = StillCapture.__new__(StillCapture)
+        capture.sdk = SimpleNamespace(controls=SimpleNamespace(ExposureTime="exposure"))
+        camera = SimpleNamespace(controls={"exposure": SimpleNamespace(min=25, max=25_000)})
+        capture.cameras = [SimpleNamespace(camera=camera, buffers=range(8), stream=None,
+                                           timing=SimpleNamespace(unit_id=unit, baseline_us=25_000))
+                           for unit in ("board-1", "board-2")]
+        capture.units = {b.timing.unit_id: b.timing for b in capture.cameras}
+        capture.lock, capture.shutter_check = threading.Lock(), {}
+        capture.error, capture.exposure_us = None, 1000
+        capture.copy_luma = Mock(side_effect=lambda np, stream, image: image)
+        ready = threading.Event()
+        capture.stage_ready = Mock(wraps=ready)
+        stages = []
+        base_ns = 10_000_000_000
+        period_ns = 25_000_000
+
+        def send(board, index, reported, luma):
+            image = np.full((8, 32), luma, dtype=np.uint8)
+            capture.handle_frame(np, board, (index, base_ns + index * period_ns), image, {"exposure": reported})
+
+        def deliver_stage(timeout):
+            desired = capture.probe_control_us
+            stages.append(desired)
+            actual = 980 if desired == 1000 else 9996
+            old = 9996 if desired == 1000 else 980
+            capture.copy_luma.reset_mock()
+            for board in capture.cameras:
+                # A prior exposure can have matching metadata when returning from the challenge.
+                send(board, 1, actual, 255)
+                # Control metadata can also lag after the sensor pipeline drains.
+                send(board, 20, old, 255)
+            capture.copy_luma.assert_not_called()
+            for n, board in enumerate(capture.cameras):
+                luma = (14, 24)[n] if desired == 1000 else (99, 141)[n]
+                for i in range(STAGE_FRAMES):
+                    send(board, 21 + i, actual, 255 if i == 0 else luma)
+                self.assertEqual(ready.is_set(), n == len(capture.cameras) - 1)
+            return ready.is_set()
+
+        capture.stage_ready.wait.side_effect = deliver_stage
+        with patch("opencv_still.boot_time_ns", return_value=base_ns):
+            capture.verify_shutter(np)
+        self.assertEqual(stages, [1000, 10000, 1000])
+        for unit, dim, bright in (("board-1", 14, 99), ("board-2", 24, 141)):
+            evidence = capture.shutter_check[unit]
+            self.assertEqual(evidence["before_luma"], [dim] * 4)
+            self.assertEqual(evidence["probe_luma"], [bright] * 4)
+            self.assertEqual(evidence["restored_luma"], [dim] * 4)
+            self.assertEqual(evidence["restored_exposure_us"], 980)
+        self.assertIsNone(capture.probe_samples)
+        self.assertIsNone(capture.probe_control_us)
 
 
 class StillPairTests(unittest.TestCase):
@@ -147,6 +262,7 @@ class StillPairTests(unittest.TestCase):
     def test_shot_failure_wakes_waiter_without_interrupting_later_capture_callbacks(self):
         frame = self.nominate()
         capture = StillCapture.__new__(StillCapture)
+        capture.probe_samples = None
         capture.shot, capture.images, capture.shot_error = self.shot, {}, None
         capture.lock, capture.pair_ready = threading.Lock(), threading.Event()
         board = SimpleNamespace(timing=SimpleNamespace(unit_id="board-1"))
@@ -160,6 +276,8 @@ class StillPairTests(unittest.TestCase):
     def test_selected_frame_without_reported_exposure_rejects_shot(self):
         frame = self.nominate()
         capture = StillCapture.__new__(StillCapture)
+        capture.probe_samples = None
+        capture.shutter_check = {"board-1": {"restored_exposure_us": 980}}
         capture.shot, capture.images, capture.shot_error = self.shot, {}, None
         capture.lock, capture.pair_ready = threading.Lock(), threading.Event()
         capture.sdk = SimpleNamespace(controls=SimpleNamespace(ExposureTime="ExposureTime"))
@@ -168,6 +286,22 @@ class StillPairTests(unittest.TestCase):
         capture.handle_frame(np, board, (self.shot.targets["board-1"], sensor, 25_000, None), None, {})
         self.assertTrue(capture.pair_ready.is_set())
         self.assertRegex(str(capture.shot_error), "ExposureTime")
+        self.assertFalse(capture.images)
+
+    def test_nominated_frame_must_match_the_verified_shutter(self):
+        frame = self.nominate()
+        capture = StillCapture.__new__(StillCapture)
+        capture.probe_samples = None
+        capture.shutter_check = {"board-1": {"restored_exposure_us": 980}}
+        capture.shot, capture.images, capture.shot_error = self.shot, {}, None
+        capture.lock, capture.pair_ready = threading.Lock(), threading.Event()
+        capture.sdk = SimpleNamespace(controls=SimpleNamespace(ExposureTime="ExposureTime"))
+        board = SimpleNamespace(timing=SimpleNamespace(unit_id="board-1"))
+        sensor = self.epoch + frame * self.period
+        capture.handle_frame(np, board, (self.shot.targets["board-1"], sensor, 25_000, None), None,
+                             {"ExposureTime": 9996})
+        self.assertTrue(capture.pair_ready.is_set())
+        self.assertIsInstance(capture.shot_error, RuntimeError)
         self.assertFalse(capture.images)
 
     def test_cli_rejects_shutter_longer_than_frame_period(self):
@@ -181,6 +315,8 @@ class StillPairTests(unittest.TestCase):
     def test_nominated_pixels_survive_buffer_reuse_and_save_failure(self):
         target = self.nominate()
         capture = StillCapture.__new__(StillCapture)
+        capture.probe_samples = None
+        capture.shutter_check = {unit: {"restored_exposure_us": 492 + i} for i, unit in enumerate(self.first)}
         capture.shot, capture.images, capture.image_timing = self.shot, {}, {}
         capture.lock, capture.pair_ready = threading.Lock(), threading.Event()
         capture.exposure_us = 500
@@ -230,6 +366,7 @@ class StillPairTests(unittest.TestCase):
                 self.assertEqual(record["sensor_timestamp_ns"], capture.image_timing[unit][1])
                 self.assertEqual((record["requested_exposure_us"], record["exposure_us"]),
                                  (500, capture.image_timing[unit][2]))
+                self.assertEqual(record["shutter_check"], capture.shutter_check[unit])
                 self.assertEqual((record["width"], record["height"]), (2, 1))
             # The second encode fails after the first file was already written.
             failed = parent / "failed"

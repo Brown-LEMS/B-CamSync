@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from distributed_still import pi5_node
 from distributed_still.remote import EXAMPLES, SSH, add_shutter_argument, verify_still_image
+from still_exposure import LINE_TOLERANCE_US, SHUTTER_ATTEMPTS, response_passes
 from still_pair import UNITS
 
 
@@ -55,9 +56,32 @@ def event(stream, expected):
     if not line:
         raise RuntimeError(f"Pi 5 connection closed while waiting for {expected}")
     message = json.loads(line)
+    if message["event"] == "error":
+        raise RuntimeError(message["message"])
     if message["event"] != expected:
         raise ValueError(f"Expected {expected} from Pi 5")
     return message
+
+
+def verify_shutter_check(frame):
+    check = frame.get("shutter_check")
+    if not isinstance(check, dict):
+        raise ValueError(f"Missing optical shutter check for {frame['unit']}")
+    exposure_fields = ("requested_us", "probe_us", "before_exposure_us", "probe_exposure_us", "restored_exposure_us")
+    if (any(type(check.get(key)) is not int or check[key] <= 0 for key in exposure_fields)
+            or type(check.get("attempt")) is not int or not 1 <= check["attempt"] <= SHUTTER_ATTEMPTS):
+        raise ValueError(f"Invalid optical shutter check for {frame['unit']}")
+    stages = [check.get(key) for key in ("before_luma", "probe_luma", "restored_luma")]
+    for stage in stages:
+        if (not isinstance(stage, list) or len(stage) != 4
+                or any(type(value) not in (int, float) or not 0 <= value <= 255 for value in stage)):
+            raise ValueError(f"Invalid optical shutter check for {frame['unit']}")
+    requested, probe = check["requested_us"], check["probe_us"]
+    initial, stepped, final = (check[k] for k in ("before_exposure_us", "probe_exposure_us", "restored_exposure_us"))
+    if (requested != frame["requested_exposure_us"] or initial != final or final != frame["exposure_us"]
+            or abs(initial - requested) > LINE_TOLERANCE_US or abs(stepped - probe) > LINE_TOLERANCE_US
+            or (probe - requested) * (stepped - initial) <= 0 or not response_passes(requested, probe, *stages)):
+        raise ValueError(f"Invalid optical shutter check for {frame['unit']}")
 
 
 def retrieve(stream, args, staging):
@@ -80,6 +104,7 @@ def retrieve(stream, args, staging):
                 or frame["sequence"] != frame["nominated_sequence"] or frame["exposure_us"] <= 0
                 or frame["requested_exposure_us"] != args.exposure_us or not 0 < size <= 8 * 1024 * 1024):
             raise ValueError(f"Inconsistent Pi 5 frame metadata for {filename}")
+        verify_shutter_check(frame)
         print(f"Retrieving {filename}...", file=sys.stderr, flush=True)
         pixels = stream.read(size)
         if len(pixels) != size:

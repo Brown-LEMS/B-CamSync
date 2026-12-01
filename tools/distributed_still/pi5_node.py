@@ -11,7 +11,7 @@ import tempfile
 import threading
 
 
-MODULES = ("opencv_sync.py", "still_pair.py", "opencv_still.py")
+MODULES = ("opencv_sync.py", "still_pair.py", "still_exposure.py", "opencv_still.py")
 
 
 def run(output):
@@ -39,7 +39,12 @@ def run(output):
         sys.path.insert(0, temporary)
         from opencv_still import main
 
-        shot = main(["--output", temporary, *sys.argv[1:]], request_on_ready=request_on_ready)
+        try:
+            shot = main(["--output", temporary, *sys.argv[1:]], request_on_ready=request_on_ready)
+        except (OSError, RuntimeError, ValueError) as error:
+            output.write(json.dumps({"event": "error", "message": str(error)}).encode() + b"\n")
+            output.flush()
+            raise
         metadata = json.loads((shot / "metadata.json").read_text())
         images = [shot / filename for filename in ("board-1.png", "board-2.png")]
         for frame, path in zip(metadata["frames"], images, strict=True):

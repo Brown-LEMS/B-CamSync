@@ -31,6 +31,8 @@ def main(argv=None, *, request_on_ready=None):
     add_shutter_argument(parser)
     args = parser.parse_args(argv)
     checkout = Path(os.environ["FIXTURE_CHECKOUT"])
+    if (checkout / "bad-shutter").exists():
+        raise RuntimeError("board-2 did not respond to the shutter probe")
     (checkout / "ready").write_text(str(Path(__file__).parent))
     if request_on_ready:
         request_on_ready()
@@ -78,10 +80,14 @@ class RemotePairTests(unittest.TestCase):
             unit = f"board-{i + 1}"
             filename = unit + ".png"
             (self.fixture / filename).write_bytes(board_png(80 + i))
+            check = dict(requested_us=1000, probe_us=10_000, attempt=1,
+                         before_exposure_us=980 + i, probe_exposure_us=9996, restored_exposure_us=980 + i,
+                         before_luma=[18, 15, 30, 24], probe_luma=[87, 80, 175, 140], restored_luma=[18, 16, 29, 24])
             frames.append(dict(unit=unit, filename=filename, camera_id=f"camera-{i}",
                                sequence=156 + i, nominated_sequence=156 + i, aligned_from_sequence=100 + i,
                                sensor_timestamp_ns=1_040_000_000 + 12_000 * i,
-                               requested_exposure_us=1000, exposure_us=980 + i, width=5120, height=800))
+                               requested_exposure_us=1000, exposure_us=980 + i, width=5120, height=800,
+                               shutter_check=check))
         self.metadata = dict(fps=40, wait_seconds=5, requested_exposure_us=1000, request_ns=1_000_000_000,
                              committed_ns=1_015_000_000, deadline_ns=6_000_000_000, reason="low_phase",
                              frames=frames, timestamp_difference_us=12.0, wait_ms=40.012)
@@ -96,6 +102,7 @@ class RemotePairTests(unittest.TestCase):
         (examples / "opencv_still.py").write_text(FAKE_CAPTURE)
         (examples / "opencv_sync.py").write_text("")
         (examples / "still_pair.py").write_bytes((remote.EXAMPLES / "still_pair.py").read_bytes())
+        (examples / "still_exposure.py").write_bytes((remote.EXAMPLES / "still_exposure.py").read_bytes())
         self.enterContext(patch.object(remote, "EXAMPLES", examples))
         self.args = remote.parse_args(["pi5-lab", "--shutter", "1/1000", "--wait", "5",
                                        "--camera-id-a", "camera-0", "--camera-id-b", "camera-1",
@@ -113,6 +120,7 @@ class RemotePairTests(unittest.TestCase):
         self.assertEqual([r["exposure_us"] for r in result["frames"]], [980, 981])
         for frame, expected in zip(result["frames"], self.metadata["frames"]):
             self.assertEqual(frame["sensor_timestamp_ns"], expected["sensor_timestamp_ns"])
+            self.assertEqual(frame["shutter_check"], expected["shutter_check"])
         self.assertEqual(json.loads((self.checkout / "controls").read_text()), [40, 1000, 5, ["camera-0", "camera-1"]])
 
     def test_enter_at_readiness_returns_both_boards_and_their_capture_metadata(self):
@@ -128,6 +136,14 @@ class RemotePairTests(unittest.TestCase):
         enter.assert_called_once()
         self.assert_pair_files(saved)
         self.assertFalse(Path((self.checkout / "remote-result").read_text()).exists())
+
+    def test_failed_remote_shutter_check_reaches_operator_before_ready(self):
+        (self.checkout / "bad-shutter").touch()
+        self.args.on_enter = True
+        with patch("builtins.input", side_effect=AssertionError("unexpected prompt")):
+            with self.assertRaisesRegex(RuntimeError, "board-2 did not respond"):
+                remote.shoot(self.args)
+        self.assertEqual(list(self.output.iterdir()), [])
 
     def test_truncated_second_image_discards_staging(self):
         self.ssh.write_text(f"#!{sys.executable}\n" + """
@@ -166,6 +182,20 @@ with subprocess.Popen(["/bin/sh", "-c", sys.argv[-1]], stdout=subprocess.PIPE) a
         with self.assertRaises(ValueError):
             remote.shoot(self.args)
         self.assertEqual(list(self.output.iterdir()), [])
+
+    def test_bad_shutter_evidence_prevents_publication(self):
+        frame = self.metadata["frames"][1]
+        good = frame.pop("shutter_check")
+        for changes in (None, {"restored_exposure_us": 980}, {"probe_luma": [87, 80, 30, 140]},
+                        {"probe_exposure_us": good["before_exposure_us"]}, {"attempt": 4},
+                        {"probe_luma": [87, 80, float("inf"), 140]}):
+            with self.subTest(changes=changes):
+                if changes is not None:
+                    frame["shutter_check"] = {**good, **changes}
+                (self.fixture / "metadata.json").write_text(json.dumps(self.metadata))
+                with self.assertRaisesRegex(ValueError, "optical shutter check"):
+                    remote.shoot(self.args)
+                self.assertEqual(list(self.output.iterdir()), [])
 
 
 if __name__ == "__main__":
