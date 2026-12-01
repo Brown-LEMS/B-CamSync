@@ -59,6 +59,7 @@ class TwoCameras:
         self.pending.append((node, dict(event="armed", **witness)))
         self.pending.append((node, dict(event="saved", **witness, sensor_ns=exposure-offset,
                                         mapped_ns=exposure, offset_ns=offset, uncertainty_ns=50_000,
+                                        requested_exposure_us=1000, exposure_us=994,
                                         camera_id=node, width=5120, height=800, path=node + ".png",
                                         sha256="5" * 64)))
 
@@ -76,6 +77,8 @@ class DistributedStillTests(unittest.TestCase):
         self.assertEqual(result["reason"], "low_phase")
         self.assertEqual(result["timestamp_difference_us"], 8)
         a, b = result["frames"]
+        for row in (a, b):
+            self.assertEqual((row["requested_exposure_us"], row["exposure_us"]), (1000, 994))
         self.assertGreater(a["mapped_timestamp_ns"], result["committed_ns"])
         self.assertEqual(a["sequence"] - 101, b["sequence"] - 718)
         self.assertNotEqual(a["sensor_timestamp_ns"], b["sensor_timestamp_ns"])

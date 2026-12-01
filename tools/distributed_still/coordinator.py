@@ -106,6 +106,7 @@ def collect(events, shot, ready):
                     or event["armed_ns"] != armed[node]["armed_ns"]
                     or event["sensor_ns"] <= armed[node]["armed_boot_ns"]
                     or event["mapped_ns"] != event["sensor_ns"] + event["offset_ns"]
+                    or event["exposure_us"] <= 0 or event["requested_exposure_us"] <= 0
                     or event["uncertainty_ns"] < 0):
                 raise RuntimeError(f"{node} returned inconsistent image or timing metadata")
             saved[node] = event
@@ -122,6 +123,7 @@ def collect(events, shot, ready):
         frames.append(dict(node=node, unit=unit, camera_id=row["camera_id"], sequence=row["sequence"],
                            nominated_sequence=shot.targets[unit], aligned_from_sequence=shot.aligned[unit],
                            sensor_timestamp_ns=row["sensor_ns"], mapped_timestamp_ns=row["mapped_ns"],
+                           exposure_us=row["exposure_us"], requested_exposure_us=row["requested_exposure_us"],
                            clock_offset_ns=row["offset_ns"], clock_uncertainty_ns=row["uncertainty_ns"],
                            armed_ns=row["armed_ns"], armed_boot_ns=armed[node]["armed_boot_ns"],
                            width=row["width"], height=row["height"], filename=f"{unit}.png",

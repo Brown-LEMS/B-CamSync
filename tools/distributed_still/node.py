@@ -46,7 +46,7 @@ class LocalShot:
             return dict(unit=self.unit, sequence=sequence, armed_ns=self.armed_ns,
                         armed_boot_ns=self.armed_boot_ns)
 
-    def observe(self, sequence, sensor_ns, copy_pixels):
+    def observe(self, sequence, sensor_ns, read_target):
         with self.lock:
             if not self.active:
                 return
@@ -63,8 +63,10 @@ class LocalShot:
                     raise RuntimeError(f"{self.unit} skipped nominated frame {self.target}")
                 if sensor_ns <= self.armed_boot_ns or not self.armed_ns < frame["mapped_ns"] <= self.deadline_ns:
                     raise RuntimeError(f"{self.unit} exposed outside the nominated time window")
-                frame = dict(frame, armed_ns=self.armed_ns, armed_boot_ns=self.armed_boot_ns)
-                self.events.put(("image", (frame, copy_pixels())))
+                exposure_us, image = read_target()
+                frame = dict(frame, armed_ns=self.armed_ns, armed_boot_ns=self.armed_boot_ns,
+                             exposure_us=exposure_us)
+                self.events.put(("image", (frame, image)))
             except Exception as error:
                 # The camera must keep submitting requests during session.stop() restoration.
                 self.events.put(("error", error))
@@ -96,7 +98,7 @@ def save_frame(path, image, imwrite):
 
 def serve(args, emit):
     # The launcher supplies the Pi's repository root as the working directory.
-    sys.path.insert(0, str(Path.cwd() / "examples"))
+    sys.path.append(str(Path.cwd() / "examples"))
     import cv2
     import libcamera
     import numpy as np
@@ -106,8 +108,10 @@ def serve(args, emit):
     class StillCapture(Capture):
         output_size = (5120, 800)
 
-        def handle_frame(self, np, board, observation, buffer):
-            self.shot.observe(*observation[:2], lambda: self.copy_luma(np, board.stream, buffer))
+        def handle_frame(self, np, board, observation, buffer, metadata):
+            def read_target():
+                return self.frame_exposure_us(metadata), self.copy_luma(np, board.stream, buffer)
+            self.shot.observe(*observation[:2], read_target)
 
     group = sync_config(args.address_a, args.address_b, 1, 1)
     group.fps = args.fps
@@ -123,7 +127,7 @@ def serve(args, emit):
     threading.Thread(target=read_commands, args=(events,), daemon=True).start()
     with ExitStack() as stack:
         capture = StillCapture([camera_id], SimpleNamespace(units=local_units, fps=group.fps),
-                               stack, verbose=args.verbose)
+                               stack, verbose=args.verbose, exposure_us=args.exposure_us)
         stack.callback(capture.close)
         session = SyncSession(group, args.node, capture.units)
         shot = capture.shot = LocalShot(unit, session.clock, boot_time_ns, events)
@@ -179,7 +183,8 @@ def serve(args, emit):
                 details = save_frame(args.output, image, cv2.imwrite)
                 if not session.status().ready:
                     raise RuntimeError("Synchronization lost before shot delivery")
-                emit("saved", camera_id=camera_id, **frame, **details)
+                emit("saved", camera_id=camera_id, requested_exposure_us=capture.exposure_us,
+                     **frame, **details)
                 saved = True
 
 
@@ -189,6 +194,7 @@ def main():
     parser.add_argument("--address-a", required=True)
     parser.add_argument("--address-b", required=True)
     parser.add_argument("--fps", type=int, required=True)
+    parser.add_argument("--exposure-us", type=int, default=10_000)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--camera-id")
     parser.add_argument("-v", "--verbose", action="store_true")

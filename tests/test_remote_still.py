@@ -19,7 +19,7 @@ import argparse, hashlib, json, struct, sys, zlib
 from pathlib import Path
 
 parser = argparse.ArgumentParser()
-for name in ("node", "address-a", "address-b", "fps", "output", "camera-id"):
+for name in ("node", "address-a", "address-b", "fps", "output", "camera-id", "exposure-us"):
     parser.add_argument("--" + name)
 args = parser.parse_args()
 def chunk(name, payload):
@@ -38,6 +38,7 @@ for command in sys.stdin:
             digest = "0" * 64
         unit = "board-" + args.node[-1] + "1"
         print(json.dumps(dict(node=args.node, unit=unit, filename=unit+".png", sha256=digest,
+                              requested_exposure_us=int(args.exposure_us), exposure_us=int(args.exposure_us)-6,
                               remote_path=str(remote))), flush=True)
 Path("closed-" + args.node).write_text(args.output)
 """
@@ -71,7 +72,7 @@ class WorkstationTests(unittest.TestCase):
         self.enterContext(patch.object(remote_still, "run_shot", fixture_shot))
         self.args = remote_still.parse_args(["pi@192.0.2.1", "pi@192.0.2.2",
                                              "--remote-dir", str(self.checkout), "--remote-python", sys.executable,
-                                             "--output", str(self.directory / "stills")])
+                                             "--shutter", "1/1000", "--output", str(self.directory / "stills")])
 
     def assert_clean_shutdown(self):
         for node in remote_still.NODES:
@@ -83,6 +84,8 @@ class WorkstationTests(unittest.TestCase):
         metadata = json.loads((shot / "metadata.json").read_text())
         self.assertEqual(set(p.name for p in shot.iterdir()), {"board-a1.png", "board-b1.png", "metadata.json"})
         self.assertEqual(len(metadata["frames"]), 2)
+        self.assertEqual(metadata["requested_exposure_us"], 1000)
+        self.assertEqual([f["exposure_us"] for f in metadata["frames"]], [994, 994])
         self.assertEqual([f["node_address"] for f in metadata["frames"]], ["192.0.2.1", "192.0.2.2"])
         self.assertNotIn("remote_path", metadata["frames"][0])
         self.assertNotEqual((shot / "board-a1.png").read_bytes(), (shot / "board-b1.png").read_bytes())
@@ -100,6 +103,17 @@ class WorkstationTests(unittest.TestCase):
             remote_still.parse_args(["pi-a", "pi@192.0.2.2"])
         args = remote_still.parse_args(["pi-a", "pi@192.0.2.2", "--address-a", "192.0.2.1"])
         self.assertEqual((args.address_a, args.address_b), ("192.0.2.1", "192.0.2.2"))
+
+    def test_default_nodes_and_manual_shutter_in_seconds(self):
+        args = remote_still.parse_args([])
+        self.assertEqual((args.host_a, args.host_b), ("bapd8@192.168.0.100", "bapd8@192.168.0.101"))
+        self.assertEqual((args.address_a, args.address_b), ("192.168.0.100", "192.168.0.101"))
+        self.assertEqual(args.exposure_us, 10_000)
+        self.assertEqual(remote_still.parse_args(["--shutter", "0.001"]).exposure_us, 1000)
+        self.assertEqual(remote_still.parse_args(["--shutter", "1/60"]).exposure_us, 16_667)
+        for invalid in ("0", "-1", "1/0", "1/10000000", "fast", "1/10"):
+            with self.subTest(invalid=invalid), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                remote_still.parse_args(["--shutter", invalid])
 
 
 if __name__ == "__main__":

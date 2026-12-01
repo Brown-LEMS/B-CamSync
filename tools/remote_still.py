@@ -4,7 +4,6 @@
 import argparse
 from contextlib import contextmanager, suppress
 import hashlib
-from ipaddress import IPv4Address
 import json
 from pathlib import Path
 import queue
@@ -19,28 +18,21 @@ import time
 from uuid import uuid4
 
 from distributed_still.coordinator import run_shot
+from distributed_still.remote import NODES, SSH, add_camera_arguments, validate_camera_arguments, worker_command
 
 
 WORKER = Path(__file__).parent / "distributed_still" / "node.py"
-NODES = ("node-a", "node-b")
-SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-       "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", "--"]
 
 
-def worker_command(args, node, scratch):
-    # The new worker runs against the installed camera library and checkout examples.
-    remote = [args.remote_python, "-u", "-c", WORKER.read_text(), "--node", node,
-              "--address-a", args.address_a, "--address-b", args.address_b,
-              "--fps", str(args.fps), "--output", f"{scratch}/frame.png"]
+def still_command(args, node, scratch):
+    remote = ["--node", node, "--address-a", args.address_a, "--address-b", args.address_b,
+              "--fps", str(args.fps), "--exposure-us", str(args.exposure_us), "--output", f"{scratch}/frame.png"]
     camera_id = args.camera_id_a if node == "node-a" else args.camera_id_b
     if camera_id:
         remote.extend(("--camera-id", camera_id))
     if args.verbose:
         remote.append("--verbose")
-    cleanup = shlex.quote("rm -f -- " + scratch + "/frame.png; rmdir -- " + scratch)
-    command = (f"cd {shlex.quote(args.remote_dir)} && mkdir -m 700 -- {scratch} && "
-               f"trap {cleanup} EXIT && export PATH=\"$PATH:/usr/sbin\" && {shlex.join(remote)}")
-    return [*SSH, args.host_a if node == "node-a" else args.host_b, command]
+    return worker_command(args, node, WORKER, scratch, remote)
 
 
 @contextmanager
@@ -76,7 +68,7 @@ def workers(args, scratch):
         for node in NODES:
             print(f"Starting {node} on {args.host_a if node == 'node-a' else args.host_b}...",
                   file=sys.stderr, flush=True)
-            process = subprocess.Popen(worker_command(args, node, scratch[node]), stdin=subprocess.PIPE,
+            process = subprocess.Popen(still_command(args, node, scratch[node]), stdin=subprocess.PIPE,
                                        stdout=subprocess.PIPE, text=True, start_new_session=True)
             processes[node] = process
             reader = threading.Thread(target=read, args=(node, process), daemon=True)
@@ -155,10 +147,13 @@ def shoot(args):
         with workers(args, scratch) as (receive, send):
             on_ready = wait_for_enter() if args.on_enter else lambda: True
             metadata = run_shot(receive, send, args.fps, args.wait, on_ready=on_ready)
+            metadata["requested_exposure_us"] = args.exposure_us
             frames = metadata["frames"]
             if [frame["node"] for frame in frames] != list(NODES):
                 raise ValueError("Incomplete shot pair")
             for frame, host, address in zip(frames, (args.host_a, args.host_b), (args.address_a, args.address_b)):
+                if frame["requested_exposure_us"] != args.exposure_us:
+                    raise ValueError(f"{frame['node']} used a different shutter setting")
                 remote_path = frame.pop("remote_path")
                 filename = frame["filename"]
                 if (remote_path != f"{scratch[frame['node']]}/frame.png"
@@ -169,7 +164,8 @@ def shoot(args):
             (staging / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
         destination = args.output / f"shot-{metadata['request_ns']}-{token}"
         staging.rename(destination)
-    print(f"Saved {destination}  |  mapped timestamp difference "
+    print(f"Saved {destination}  |  reported exposure A/B "
+          f"{frames[0]['exposure_us']}/{frames[1]['exposure_us']} µs  |  mapped timestamp difference "
           f"{metadata['timestamp_difference_us']:.3f} µs  |  request to exposure "
           f"{metadata['wait_ms']:.1f} ms", flush=True)
     return destination
@@ -177,32 +173,12 @@ def shoot(args):
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("host_a", help="reference Pi SSH destination (alias or user@host)")
-    parser.add_argument("host_b", help="follower Pi SSH destination")
-    parser.add_argument("--address-a", help="reference Ethernet IPv4 address; inferred for user@IPv4")
-    parser.add_argument("--address-b", help="follower Ethernet IPv4 address; inferred for user@IPv4")
-    parser.add_argument("--remote-dir", default="B-CamSync", help="checkout on each Pi, relative to its SSH home or absolute")
-    parser.add_argument("--remote-python", default=".venv/bin/python", help="Python in the Pi camera environment")
-    parser.add_argument("--camera-id-a", help="reference camera ID when several cameras are present")
-    parser.add_argument("--camera-id-b", help="follower camera ID when several cameras are present")
+    add_camera_arguments(parser)
     parser.add_argument("--wait", type=int, choices=(1, 5), default=1, help="maximum request-to-exposure time in seconds")
     parser.add_argument("--on-enter", action="store_true", help="wait for Enter on the workstation once both nodes are ready")
-    parser.add_argument("--fps", type=int, default=40)
     parser.add_argument("--output", type=Path, default=Path("stills"), help="local parent directory for saved shots")
-    parser.add_argument("-v", "--verbose", action="store_true", help="show detailed camera startup diagnostics on each Pi")
     args = parser.parse_args(argv)
-    for suffix, host in (("a", args.host_a), ("b", args.host_b)):
-        if not host or host.startswith("-") or any(c in host for c in "\0\r\n"):
-            parser.error(f"invalid SSH host for node-{suffix}")
-        try:
-            address = IPv4Address(getattr(args, "address_" + suffix) or host.rsplit("@", 1)[-1])
-        except ValueError:
-            parser.error(f"provide --address-{suffix} with the Ethernet IPv4 address of {host}")
-        setattr(args, "address_" + suffix, str(address))
-    if args.address_a == args.address_b or args.host_a == args.host_b:
-        parser.error("the two Pis need distinct SSH hosts and Ethernet addresses")
-    if args.fps <= 0:
-        parser.error("--fps must be positive")
+    validate_camera_arguments(parser, args)
     return args
 
 

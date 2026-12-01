@@ -21,7 +21,7 @@ class LocalShotTests(unittest.TestCase):
         self.events = SimpleQueue()
         self.now = Mock(return_value=200)
         self.shot = LocalShot("board-b1", lambda: self.clock, self.now, self.events)
-        self.pixels = Mock(return_value=b"retained")
+        self.pixels = Mock(return_value=(847, b"retained"))
         self.deadline = self.offset + 250
 
     def test_retains_exact_future_target_on_its_local_clock(self):
@@ -45,6 +45,7 @@ class LocalShotTests(unittest.TestCase):
         self.assertEqual(frame["uncertainty_ns"], self.clock.uncertainty_ns)
         kind, (saved, pixels) = self.events.get()
         self.assertEqual((kind, pixels, saved["armed_ns"]), ("image", b"retained", self.offset + 200))
+        self.assertEqual(saved["exposure_us"], 847)
         self.pixels.assert_called_once_with()
         self.assertTrue(self.events.empty())
 
