@@ -58,7 +58,7 @@ The default is 40 Hz with a one-second budget. Set the manual exposure of both b
 
 Each successful shot creates a new subdirectory with `board-1.png`, `board-2.png` and `metadata.json`. Each PNG holds the four grayscale views on its board in one strip. The metadata records the camera IDs, target and captured frame numbers, raw sensor timestamps in nanoseconds on the Pi boot clock, absolute timestamp difference in microseconds and request-to-exposure time in milliseconds. For use outside this repository, copy [opencv_still.py](opencv_still.py), [opencv_sync.py](opencv_sync.py) and [still_pair.py](still_pair.py) into the same directory. Use `--list` to list camera IDs or supply the reference and follower IDs in that order.
 
-For one board on each of two Pis, run the [remote paired still tool](../tools/README.md#remote-paired-stills) on your workstation to coordinate the shot and retrieve both full-resolution images.
+From a workstation, use the [single-Pi remote still tool](../tools/README.md#remote-stills-with-two-boards-on-one-pi-5) for two boards on one Pi 5, or the [two-Pi remote still tool](../tools/README.md#remote-paired-stills) for one board per Pi. Both retrieve the paired full-resolution images and metadata.
 
 ## Choose when the dual-board preview starts
 

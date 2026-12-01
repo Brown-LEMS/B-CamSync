@@ -109,6 +109,18 @@ To override the default nodes, pass two positional SSH destinations in reference
 
 The tool uses recent paired timestamps to select a future aligned frame index, reserving one extra frame period to deliver the nomination over SSH. Each Pi arms its own camera sequence and copies the corresponding full-resolution grayscale strip. Both exposures must follow the later arm time and fall within the requested window. The workstation publishes a shot directory after it has verified both downloads against the SHA-256 hashes from the Pis. The lossless `board-a1.png` and `board-b1.png` each retain all four 1280 × 800 views. Use the target visible in these images to measure exposure skew. The timestamp difference in `metadata.json` is computed in the estimated common clock domain. Each frame records its requested exposure (`requested_exposure_us`) and camera-reported exposure (`exposure_us`) in microseconds, along with the node address, sensor and mapped timestamps, mapping uncertainty and nominated and captured sequence numbers.
 
+## Remote stills with two boards on one Pi 5
+
+Run [remote_pi5_still.py](remote_pi5_still.py) on the development workstation. It defaults to `bapd8@192.168.0.106` and the project virtual environment in `~/B-CamSync`. The Pi runs the [single-Pi still example](../examples/README.md#save-one-synchronized-still-pair) from a temporary copy of the workstation's example files. For a target with 0.02 ms graduations, use:
+
+```sh
+.venv/bin/python tools/remote_pi5_still.py --shutter 1/1000 --on-enter --output results/pi5-target-stills
+```
+
+Press Enter when both boards are ready. Omit `--on-enter` for an automatic request. The same `--fps` (default 40), `--shutter` (default 1/100 s) and `--wait` (1 or 5 s) options apply. The Pi timestamps the request, nominates the two future camera sequences and captures them on its shared boot clock. Pass an optional SSH target to use a different Pi, or specify both `--camera-id-a` and `--camera-id-b` to override the default sorted camera order.
+
+The workstation verifies both PNG hashes and saves one shot directory containing `board-1.png` (A, reference), `board-2.png` (B, follower) and `metadata.json`. Each 5120 × 800 strip contains its four views from left to right. Each frame records the camera ID, nominated and captured sequences, requested and reported exposure in microseconds, and sensor timestamp. Here `timestamp_difference_us` is the absolute difference between sensor timestamps on the same Pi. The two-Pi tool calculates this field after mapping the clocks of both Pis. Read the photographed target to measure optical timing.
+
 ## Dual-Pi aiming preview
 
 Run [remote_dual_preview.py](remote_dual_preview.py) on a workstation with FFmpeg's `ffplay` installed. It uses the same default SSH targets, camera selection and shutter settings as the paired still tool. For the 0.02 ms target, open the window with:
