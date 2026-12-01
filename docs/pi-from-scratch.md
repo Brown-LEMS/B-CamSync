@@ -116,6 +116,8 @@ The camera stack supplies the camera software that B-CamSync's examples use. The
 
 On Pi 5, the command above enables both ports, so you can start with one board and add the second later. The helper also accepts `cam1` or `cam0` to enable only that port when explicitly requested; this walkthrough uses the two-port default. On Pi 4, omitting the argument enables the single camera port, and `cam0` is rejected.
 
+The Pi 5 two-port installation also sets up [dual-board CSI interrupt routing](installation.md#pi-5-dual-board-csi-interrupts). When both boards are connected, the OS handles their frame interrupts on separate cores for all capture applications.
+
 Keep power and networking connected while the installer prints download and package-installation progress. It records its work under `/var/log/bapd8/rpi-b0267-camera-stack/<RUN_ID>/`; this path is intentional, and each run has its own timestamped directory. Records include installation logs, package lists, and the boot configuration before and after the changes.
 
 **When installation succeeds, the helper prints `Arducam B0267 camera stack installation completed.` and reboots the Pi automatically.** The SSH session will close. Wait for the Pi to boot again, then run this **on your computer**:

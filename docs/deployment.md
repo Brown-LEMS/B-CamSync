@@ -83,6 +83,8 @@ Closing the browser leaves acquisition running. Preview is an independent exampl
 
 ## One Pi 5, two boards: remote preview and MJPG recording
 
+The [Pi 5 dual-board host policy](installation.md#pi-5-dual-board-csi-interrupts) routes the two CSI interrupts for both managed and application-owned acquisition. In the 1 December 2026 deployment check on a dual-B0267 Pi 5, three independent OpenCV capture processes each recorded 600 consecutive synchronized pairs at 40 Hz. Each run verified interrupt delivery exclusively on the two assigned cores. The pooled absolute sensor timestamp difference averaged 3.80 µs, with a median of 2 µs and a P99 of 12 µs. Optical exposure timing was outside this test.
+
 The [preview_record.py](../tools/managed/preview_record.py) application combines browser preview with Pi-local MJPEG recording. It imports [preview.py](../tools/managed/preview.py); keep both files together if you copy this application into another project. Recording is downstream example code; this library provides frame access and synchronization. Each board writes one full-resolution 5120×800 grayscale JPEG stream containing its four views side by side, giving eight camera views across the two boards. Preview is resized and sampled independently; recording processes every packet read by the application.
 
 After completing the managed add-on installation on the Pi, install its application preview dependency using `.venv/bin/python -m pip install 'Pillow>=11' 'numpy<2'`. Copy the Pi 5 template and enumerate the two board IDs:

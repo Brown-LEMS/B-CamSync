@@ -8,6 +8,18 @@ This library includes a Rust synchronization core and Python bindings. The recom
 
 Run commands from the root of the shared repository checkout. Use the same revision of this library and its examples. Prebuilt core wheels avoid compiling Rust and C++ on the Pi. Examples remain source files you can copy into your own project.
 
+## Pi 5 dual-board CSI interrupts
+
+The dual-port [B0267 camera-stack installer](../tools/install_b0267_camera_stack.sh) installs a host-wide udev rule. When both camera ports have bound Pivariety sensors and both RP1 camera receivers are ready, the rule assigns their two camera interrupts to CPU2 and CPU3 in ascending Linux IRQ order. Linux can assign different IRQ numbers after a reboot. Python examples, the native managed backend and other camera applications inherit this routing when they open the cameras.
+
+For a Pi 5 with the camera stack already installed, run the following from the updated checkout. It installs the rule and applies it to devices that are already bound. Cameras stay under the usual application user.
+
+```sh
+sudo bash tools/pi5_csi_irq/install.sh
+```
+
+During an ordinary dual-board capture, run `watch -d -n 1 'grep -E "CPU0|rp1-cfe" /proc/interrupts'` in a second terminal. New counts on the two `rp1-cfe` lines should accumulate on CPU2 and CPU3 respectively. The counters are cumulative since boot. To remove the policy, use `sudo bash tools/pi5_csi_irq/install.sh --remove`. The kernel's default routing takes effect on the next boot.
+
 ## Python
 
 The Pi 5 workflow requires Raspberry Pi OS Bookworm arm64 and Python 3.11 or later. First install and verify the B0267 vendor camera stack, including its compatible system Python libcamera bindings. This library's installer builds synchronization software; board drivers, firmware, and libcamera runtime/bindings are supplied by that camera stack. The example uses `SensorConfiguration`, `ExposureTimeMode`, and `AnalogueGainMode`; a stack with older Python bindings that lack these APIs cannot run it.

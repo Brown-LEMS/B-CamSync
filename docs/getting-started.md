@@ -14,6 +14,8 @@ The OpenCV-window examples require a graphical desktop on the Pi. The HTTP examp
 
 Commands below run from the repository root. Each B0267 board is one synchronization unit containing four camera views. The scripts select a 5120×800, 8-bit sensor mode and display its four-view strip at 1280×200, with 40 fps, 10 ms exposure, and gain 1.0. Keep those settings identical on both boards.
 
+For two boards on an already-provisioned Pi 5, install the [dual-board CSI interrupt policy](installation.md#pi-5-dual-board-csi-interrupts) once. The standard camera commands below then use separate cores for the two frame interrupts.
+
 ## 2. Identify the boards
 
 The scripts enumerate cameras automatically, sort IDs, and select the first one or two devices. To inspect the available IDs before capture, run:
