@@ -100,9 +100,9 @@ void private_configuration() {
     require(reference.find("bindaddress 10.77.0.1") != std::string::npos &&
             reference.find("allow 10.77.0.2/32") != std::string::npos,
             "private reference serves only configured nodes");
-    require(follower.find("server 10.77.0.1 port 59001") != std::string::npos &&
+    require(follower.find("server 10.77.0.1 port 59001 iburst minpoll -2 maxpoll -2 xleave\n") != std::string::npos &&
             follower.find("bindacqaddress 10.77.0.2") != std::string::npos,
-            "follower selects the configured reference and acquisition address");
+            "follower requests interleaved timestamps at 4 Hz from the configured reference on its acquisition address");
     for (const auto& text : {reference, follower}) {
         require(text.find("pidfile /tmp/private-clock/chronyd.pid") != std::string::npos &&
                 text.find("bindcmdaddress /tmp/private-clock/chronyd.sock\ncmdport 0") != std::string::npos,

@@ -77,7 +77,7 @@ std::string clock_config(const SyncConfig& config, const std::string& local,
                 out << "allow " << node.address << "/32\n";
     } else {
         out << "port 0\nbindacqaddress " << config.node(local).address << "\nserver " << config.node(config.reference_node()).address
-            << " port " << config.clock_port << " iburst minpoll 0 maxpoll 0\n";
+            << " port " << config.clock_port << " iburst minpoll -2 maxpoll -2 xleave\n";
     }
     return out.str();
 }
