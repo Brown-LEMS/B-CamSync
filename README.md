@@ -63,6 +63,10 @@ Nodes may start independently and wait for configured peers. Calling `stop()` on
 
 Default readiness targets are p95 ≤ 0.5 ms and max ≤ 1 ms over two settled windows. These are sensor-timestamp acceptance thresholds; optical alignment and sustained recording throughput require separate measurements. [Design notes](docs/design.md), [device validation](tools/validate_device.py), and [build tools](tools/build.sh) cover development and validation. Software checks do not establish hardware performance.
 
+## Citation
+
+If you use B-CamSync in your research, use **Cite this repository** in the GitHub sidebar to copy the BibTeX or APA citation. The citation metadata is in [`CITATION.cff`](CITATION.cff).
+
 ## Contributors
 
 Tangtangfang Fang (tangtangfang_fang@brown.edu)
