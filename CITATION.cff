@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+title: B-CamSync
+message: "If you use B-CamSync in your research, please cite it using the metadata below."
+type: software
+authors:
+  - given-names: Tangtangfang
+    family-names: Fang
+    orcid: "https://orcid.org/0009-0007-5882-1265"
+url: "https://github.com/Brown-LEMS/B-CamSync"
